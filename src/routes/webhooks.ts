@@ -12,7 +12,7 @@ import { disableSubscriptionByStripeId, upsertSubscription } from "../lib/subscr
 import { cancelPausedSubscriptionsOnNewSubscription } from "../lib/subscription-pause"
 import { applyPrepaidPassFromSession } from "../lib/prepaid-pass"
 import { grantReferralPaidReward } from "../lib/referrals"
-import { markTrialConverted, markTrialEnded, sendTrialWillEndEmail, startTrial } from "../lib/subscription-trial"
+import { markTrialConverted, markTrialEnded, startTrial } from "../lib/subscription-trial"
 export var getStringByKeys = (record, keys) => {
   for (const key of keys) {
     const value = getString(record, key);
@@ -411,16 +411,9 @@ webhookRoutes.post("/stripe", async (c) => {
       await markTrialEnded(db, subscriptionId);
     }
   }
-  // 無料お試しの終了 3 日前: 終了日・その後の料金・解約の方法をメールで知らせる
+  // 無料お試しの終了 3 日前のお知らせメールは送らない（運営の方針）。sendTrialWillEndEmail は使わずに残す
   if (event.type === "customer.subscription.trial_will_end") {
-    try {
-      const result = await sendTrialWillEndEmail(c.env, db, object2);
-      console.log(JSON.stringify({ event: "trial.reminder", subscriptionId: getString(object2, "id"), ...result }));
-    } catch (error) {
-      // 送れなかったら 500 を返して Stripe に再送してもらう
-      console.error("[webhooks.stripe] failed to send trial reminder", error);
-      return json({ error: "Failed to send trial reminder" }, 500);
-    }
+    console.log(JSON.stringify({ event: "trial.reminder", subscriptionId: getString(object2, "id"), sent: false, skipped: "disabled" }));
   }
   await db.execute("INSERT INTO webhook_events(event_id, type, processed_at) VALUES ($1, $2, $3)", [
     dedupKey,

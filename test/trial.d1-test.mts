@@ -319,32 +319,12 @@ await test("fingerprint が取れない支払い方法（カード以外）は�
   assert.equal((await db.queryOne<any>("SELECT status FROM subscription_trials WHERE user_id = '206'")).status, "rejected_duplicate_card")
 })
 
-await test("終了 3 日前のメール: 終了日・その後の料金・解約の方法。1 回だけ。解約予約済みには送らない", async () => {
+await test("終了 3 日前: お知らせメールは送らない（運営の方針）", async () => {
   const sub = stripeSubscriptions.get("sub_trial200")!
   const res = await webhook("customer.subscription.trial_will_end", sub)
   assert.equal(res.status, 200)
-  const mail = calls.find((c) => c.url === "https://api.resend.com/emails")!
-  assert.deepEqual(mail.json.to, ["trial@example.com"])
-  assert.match(mail.json.subject, /無料お試しは .+ に終了します（以後 月額¥480）/)
-  assert.match(mail.json.html, /月額 ¥480（税込）/)
-  assert.match(mail.json.html, /解約する/)
-  assert.match(mail.json.html, /https:\/\/www\.aipictors\.com\/plus/)
-  assert.match(mail.json.html, /¥480 per month/)
-  assert.ok(Number((await db.queryOne<any>("SELECT reminder_sent_at FROM subscription_trials WHERE stripe_subscription_id = 'sub_trial200'")).reminder_sent_at) > 0)
-  calls.length = 0
-  await webhook("customer.subscription.trial_will_end", sub)
   assert.equal(calls.filter((c) => c.url === "https://api.resend.com/emails").length, 0)
-  // 言語が分かっていればその言語だけ（決済のときの metadata.locale）
-  const { buildTrialWillEndEmail } = await import(`${API}/lib/subscription-trial.ts`)
-  const both = buildTrialWillEndEmail({ trialEnd: now + 3 * DAY, amount: 480, locale: null })
-  assert.match(both.html, /無料お試しは/)
-  assert.match(both.html, /Your free trial of the Aipictors\+ Lite plan ends on/)
-  const english = buildTrialWillEndEmail({ trialEnd: now + 3 * DAY, amount: 480, locale: "en" })
-  assert.match(english.subject, /^\[Aipictors\] Your free trial ends on .+ \(then ¥480\/month\)$/)
-  assert.doesNotMatch(english.html, /無料お試し/)
-  assert.match(english.html, /https:\/\/www\.aipictors\.com\/en\/plus/)
-  const japanese = buildTrialWillEndEmail({ trialEnd: now + 3 * DAY, amount: 480, locale: "ja" })
-  assert.doesNotMatch(japanese.html, /free trial/)
+  assert.equal((await db.queryOne<any>("SELECT reminder_sent_at FROM subscription_trials WHERE stripe_subscription_id = 'sub_trial200'")).reminder_sent_at, null)
   const { buildCancelReminderEmail } = await import(`${API}/lib/retention.ts`)
   const reminderBoth = buildCancelReminderEmail({ passType: "STANDARD", periodEnd: now + 3 * DAY, locale: null, optout: "https://x.test/u" })
   assert.match(reminderBoth.html, /Aipictors\+（スタンダード）/)
@@ -356,10 +336,6 @@ await test("終了 3 日前のメール: 終了日・その後の料金・解約
   const reminderJa = buildCancelReminderEmail({ passType: "LITE", periodEnd: now + 3 * DAY, locale: "ja", optout: null })
   assert.match(reminderJa.subject, /^【Aipictors】Aipictors\+ は .+ で終了します$/)
   assert.doesNotMatch(reminderJa.html, /Your Aipictors/)
-  // 解約予約済み
-  const scheduled = stripeSubscriptions.get("sub_trial202")!
-  await webhook("customer.subscription.trial_will_end", { ...scheduled, cancel_at_period_end: true })
-  assert.equal(calls.filter((c) => c.url === "https://api.resend.com/emails").length, 0)
 })
 
 await test("お試しのあとの最初の支払い: 有料に移行・継続ボーナスは付けない。次の更新からは付く", async () => {
