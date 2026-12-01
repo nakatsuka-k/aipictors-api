@@ -269,9 +269,9 @@ export var grantReferralActionRewards = async (props) => {
   const idsJson = JSON.stringify(ids)
   const [generated, results, posted] = await Promise.all([
     genlog
-      ? genlog.query("SELECT DISTINCT user_id FROM generated_queues WHERE user_id IN (SELECT value FROM json_each($1)) AND status = 'generated'", [idsJson])
+      ? genlog.query("SELECT j.value AS user_id FROM json_each($1) j WHERE EXISTS (SELECT 1 FROM generated_queues q WHERE q.user_id = j.value AND q.status = 'generated')", [idsJson])
       : [],
-    genlog ? genlog.query("SELECT DISTINCT user_id FROM image_generation_results WHERE user_id IN (SELECT value FROM json_each($1))", [idsJson]) : [],
+    genlog ? genlog.query("SELECT j.value AS user_id FROM json_each($1) j WHERE EXISTS (SELECT 1 FROM image_generation_results r WHERE r.user_id = j.value)", [idsJson]) : [],
     core
       ? core
           .prepare("SELECT DISTINCT userId AS user_id FROM works WHERE userId IN (SELECT value FROM json_each(?))")
