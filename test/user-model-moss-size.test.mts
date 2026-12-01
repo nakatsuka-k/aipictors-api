@@ -57,7 +57,7 @@ for (const plan of ["LITE", "STANDARD", "PREMIUM"]) {
   assert.equal(userModelMaxBytes(settings, "CHECKPOINT", plan), 10 * GB)
 }
 // LoRA はプランで変わらない
-assert.equal(userModelMaxBytes(settings, "LORA", "PREMIUM"), 400 * 1024 * 1024)
+assert.equal(userModelMaxBytes(settings, "LORA", "PREMIUM"), 1024 * 1024 * 1024)
 // cocoamixMoss01_bf16（10,164,655,824 バイト）はサブスクなら入る
 assert.ok(10_164_655_824 <= userModelMaxBytes(settings, "CHECKPOINT", "LITE"))
 assert.ok(10_164_655_824 > userModelMaxBytes(settings, "CHECKPOINT", "FREE"))
@@ -66,7 +66,7 @@ assert.equal(
   "チェックポイント は 7.5GB までです（サブスクに加入すると 10GB まで登録できます）",
 )
 assert.equal(userModelTooLargeMessage(settings, "CHECKPOINT", "PREMIUM"), "チェックポイント は 10GB までです")
-assert.equal(userModelTooLargeMessage(settings, "LORA", "FREE"), "LoRA は 400MB までです")
+assert.equal(userModelTooLargeMessage(settings, "LORA", "FREE"), "LoRA は 1GB までです")
 
 assert.equal(mapCivitaiBaseModel("MOSS Image"), "MOSS")
 assert.equal(mapCivitaiBaseModel("Illustrious"), "ILLUSTRIOUS")

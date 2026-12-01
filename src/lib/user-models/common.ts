@@ -70,7 +70,7 @@ export const jstMonthRange = (nowSec: number) => {
 }
 
 export const defaultUserModelMaxBytes: Record<UserModelKind, number> = {
-  LORA: 400 * 1024 * 1024,
+  LORA: 1 * GB,
   CHECKPOINT: Math.floor(7.5 * 1024 * 1024 * 1024),
 }
 

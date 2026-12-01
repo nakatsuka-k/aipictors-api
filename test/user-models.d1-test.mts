@@ -277,7 +277,7 @@ await t("拡張子・サイズ上限・sha256 の形式をチェックする", a
   const base = { userId: "a3", kind: "LORA", sizeBytes: 1000, sha256: "a".repeat(64), name: "x", thumbnailUrl: "https://example.com/t.png" }
   assert.equal((await callJson("POST", "/uploads", { ...base, filename: "x.ckpt" })).body.code, "INVALID_EXTENSION")
   assert.equal(
-    (await callJson("POST", "/uploads", { ...base, filename: "x.safetensors", sizeBytes: 401 * 1024 * 1024 })).body.code,
+    (await callJson("POST", "/uploads", { ...base, filename: "x.safetensors", sizeBytes: 1025 * 1024 * 1024 })).body.code,
     "TOO_LARGE",
   )
   // 401MB はテスト用の無料枠（約 100MB）を超えるので、この確認だけ枠を広げる
