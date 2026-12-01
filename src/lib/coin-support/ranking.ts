@@ -237,8 +237,14 @@ export var getSupportPeriodRanking = async (props) => {
   };
 };
 
+// 週の一覧は週に 1 回しか増えないので、isolate で覚えて 2 つの表の DISTINCT（約 7,300 行）を毎回読まない
+var recentWeeksMemo = new Map();
+var RECENT_WEEKS_MEMO_MS = 30 * 60 * 1000;
+
 export var getSupportAvailableWeekStartDates = async (db, limit = 8) => {
-  const recentWeeks = await db.query(
+  const weeksLimit = Math.min(50, Math.max(1, Math.floor(limit)));
+  const memoHit = recentWeeksMemo.get(weeksLimit);
+  const recentWeeks = memoHit && memoHit.expiresAt > Date.now() ? memoHit.rows : await db.query(
     `SELECT week_start_date AS "weekStartDate"
        FROM (
          SELECT DISTINCT week_start_date
@@ -249,8 +255,11 @@ export var getSupportAvailableWeekStartDates = async (db, limit = 8) => {
        ) AS weeks
       ORDER BY week_start_date DESC
       LIMIT $1`,
-    [Math.min(50, Math.max(1, Math.floor(limit)))]
+    [weeksLimit]
   );
+  if (!memoHit || memoHit.expiresAt <= Date.now()) {
+    recentWeeksMemo.set(weeksLimit, { rows: recentWeeks, expiresAt: Date.now() + RECENT_WEEKS_MEMO_MS });
+  }
   const currentWeekStartDate = getSupportWeekStartDate();
   const weekStartDates = [
     currentWeekStartDate,
