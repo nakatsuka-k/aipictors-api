@@ -16,8 +16,8 @@ export var SUPPORT_AI_DAILY_LIMIT = 40;
 /** 1 通の長さ */
 export var SUPPORT_MESSAGE_MAX_LENGTH = 4000;
 
-// 安くて日本語が自然なもの。上がだめなら下を使う（1 回あたり 1 円未満）
-var DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
+// いちばん安い Flash-Lite（AGENTS.md「AI モデルの費用」）。上がだめなら下を使う
+var DEFAULT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 
 // 読むだけのリクエスト（未読の確認など）でも DDL 5 文を流さないよう、isolate ごとに 1 回だけ
 export var ensureSupportTables = oncePerDb(async (db) => {
