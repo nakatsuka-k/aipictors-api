@@ -3,7 +3,7 @@ import { getNow } from "./db"
 import { getPlanAmount, getPricingSettings } from "./pricing"
 import { getNumber, getString } from "./record-fields"
 import { grantReferralPaidReward } from "./referrals"
-import { PLAN_DISPLAY_NAME, postStripeForm, setCheckoutLocale } from "./stripe"
+import { buildCheckoutSubmitMessage, PLAN_DISPLAY_NAME, postStripeForm, setCheckoutLocale, toCheckoutLocale } from "./stripe"
 import { getCurrentSubscription } from "./subscriptions"
 
 /**
@@ -72,6 +72,7 @@ export var createPrepaidPassCheckout = async (props) => {
     `Aipictors+ ${PLAN_DISPLAY_NAME[props.passType]} ${interval === "year" ? "1年パス / 1-year pass" : "1か月パス / 1-month pass"}（自動更新なし / no auto-renewal）`
   )
   setCheckoutLocale(params, props.locale)
+  params.set("custom_text[submit][message]", buildCheckoutSubmitMessage({ mode: "prepaid", locale: toCheckoutLocale(props.locale) }))
   for (const key of ["metadata", "payment_intent_data[metadata]"]) {
     params.set(`${key}[kind]`, "prepaid_pass")
     params.set(`${key}[user_id]`, props.userId)

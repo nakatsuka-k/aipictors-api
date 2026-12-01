@@ -11,6 +11,7 @@ import { applyPrepaidPassFromSession, checkPrepaidPassAvailability, createPrepai
 import { getPlanAmount, getPricingSettings } from "../lib/pricing"
 import { getTrialDays, getTrialEligibility, getTrialOffer, TRIAL_PASS_TYPE } from "../lib/subscription-trial"
 import { createPointCheckout, createPremiumCoinCheckout, createSubscriptionCheckout, fetchStripeCheckoutSession } from "../lib/stripe"
+import { getCheckoutRecovery, markCheckoutRecovery, recordCheckoutSession } from "../lib/checkout-recovery"
 // locale: フロントの表示言語（"en" のとき決済画面を英語にする。省略可）
 export var pointCheckoutSchema = object({
   userId: string(),
@@ -119,6 +120,15 @@ stripeRoutes.post("/checkout/subscription", async (c) => {
       });
       return json({ error: errorMsg }, 502);
     }
+    // 途中でやめた人への「お手続きの続き」のための記録（lib/checkout-recovery.ts）
+    await recordCheckoutSession(db, {
+      sessionId: response.id,
+      userId: parsed.output.userId,
+      kind: trialDays > 0 ? "trial" : "subscription",
+      passType: parsed.output.passType,
+      interval,
+      locale: parsed.output.locale
+    });
     console.log("Checkout session created successfully:", {
       userId: parsed.output.userId,
       passType: parsed.output.passType,
@@ -180,7 +190,36 @@ stripeRoutes.post("/checkout/prepaid-pass", async (c) => {
   if (!response.url) {
     return json({ error: response.error?.message ?? "Failed to create checkout session" }, 502);
   }
+  await recordCheckoutSession(db, {
+    sessionId: response.id,
+    userId: parsed.output.userId,
+    kind: "prepaid_pass",
+    passType: parsed.output.passType,
+    interval: parsed.output.interval,
+    locale: parsed.output.locale
+  });
   return json({ error: null, data: { url: response.url } });
+});
+// 決済画面を開いたのに払わずに離れた人への「お手続きの続き」（lib/checkout-recovery.ts）。出さないときは data: null
+stripeRoutes.get("/checkout/recovery/:userId", async (c) => {
+  const db = await getDb(c.env);
+  return json({ error: null, data: await getCheckoutRecovery(db, c.env, c.req.param("userId")) });
+});
+export var checkoutRecoveryMarkSchema = object({
+  userId: string(),
+  sessionId: string(),
+  action: union([literal("shown"), literal("dismissed"), literal("resumed")]),
+  choice: optional(union([literal("same"), literal("prepaid")]))
+});
+// 出した・閉じた・押したの記録
+stripeRoutes.post("/checkout/recovery", async (c) => {
+  const parsed = safeParse(checkoutRecoveryMarkSchema, await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return json({ error: "Invalid body" }, 400);
+  }
+  const db = await getDb(c.env);
+  await markCheckoutRecovery(db, parsed.output);
+  return json({ error: null, data: true });
 });
 stripeRoutes.post("/checkout/prepaid-pass/confirm", async (c) => {
   if (!c.env.STRIPE_SECRET_KEY) {

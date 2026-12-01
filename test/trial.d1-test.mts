@@ -173,7 +173,7 @@ await test("お試しの決済画面: 7 日間無料・その後 ¥480/月・ク
   assert.equal(body.get("line_items[0][price_data][recurring][interval]"), "month")
   assert.equal(body.get("discounts[0][coupon]"), null)
   assert.equal(body.get("subscription_data[metadata][trial]"), "1")
-  assert.equal(body.get("success_url"), "https://www.test/plus/success?trial=1")
+  assert.equal(body.get("success_url"), "https://www.test/plus/success?trial=1&session_id={CHECKOUT_SESSION_ID}")
   const message = body.get("custom_text[submit][message]") ?? ""
   assert.match(message, /7日間は無料/)
   assert.match(message, /月額¥480が自動で課金/)
@@ -236,7 +236,7 @@ await test("お試しを付けないライト月払いは今までどおり初�
   const body = calls[0].body
   assert.equal(body.get("discounts[0][coupon]"), "HALF")
   assert.equal(body.get("subscription_data[trial_period_days]"), null)
-  assert.equal(body.get("success_url"), "https://www.test/plus/success")
+  assert.equal(body.get("success_url"), "https://www.test/plus/success?session_id={CHECKOUT_SESSION_ID}")
 })
 
 await test("LITE_TRIAL_DAYS が空ならお試しは止まる", async () => {

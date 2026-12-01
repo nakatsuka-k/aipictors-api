@@ -68,6 +68,13 @@ export var FUNNELS = {
     ["checkout", match(CHECKOUT)],
     ["paid", match(PAID)],
   ],
+  // 決済を途中でやめた人への「お手続きの続き」を見た → 押した → 決済 → 課金（lib/checkout-recovery.ts）
+  checkout_recovery: [
+    ["recovery_view", is("checkout_recovery_view")],
+    ["recovery_click", is("checkout_recovery_click")],
+    ["checkout", match(CHECKOUT)],
+    ["paid", match(PAID)],
+  ],
   // プランのページ → 決済 → 課金
   plus_page: [
     ["plus_view", view("plus")],

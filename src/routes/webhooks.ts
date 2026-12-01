@@ -11,6 +11,7 @@ import { verifyStripeSignature } from "../lib/stripe"
 import { disableSubscriptionByStripeId, upsertSubscription } from "../lib/subscriptions"
 import { cancelPausedSubscriptionsOnNewSubscription } from "../lib/subscription-pause"
 import { applyPrepaidPassFromSession } from "../lib/prepaid-pass"
+import { applyCheckoutSessionEvent } from "../lib/checkout-recovery"
 import { grantReferralPaidReward } from "../lib/referrals"
 import { markTrialConverted, markTrialEnded, startTrial } from "../lib/subscription-trial"
 export var getStringByKeys = (record, keys) => {
@@ -140,6 +141,10 @@ webhookRoutes.post("/stripe/premium-coins", async (c) => {
         });
       }
     }
+  }
+  // プランの決済画面の完了・期限切れ（「お手続きの続き」の判定。lib/checkout-recovery.ts）
+  if (event.type === "checkout.session.completed" || event.type === "checkout.session.expired") {
+    await applyCheckoutSessionEvent(db, event.type, object2);
   }
   if (event.type === "charge.refunded") {
     await refundPremiumCoinPurchase({

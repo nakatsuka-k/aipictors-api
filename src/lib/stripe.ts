@@ -55,6 +55,23 @@ export var toCheckoutLocale = (value) => (value === "en" || value === "ja" ? val
 export var setCheckoutLocale = (params, locale) => {
   if (toCheckoutLocale(locale) === "en") params.set("locale", "en");
 };
+/**
+ * 支払いボタンの下の一文（Checkout の custom_text[submit]）。決済画面での離脱を減らすため、払ったあとどうなるかを先に書く
+ * - 英語の人: 円での請求で、カード会社が自分の通貨に直すこと（11 月は英語の人の完了が 24 人中 2 人だけだった）
+ * - 自動更新: いつでも解約でき、払った期間の終わりまで使えること。パス: 自動更新がないこと
+ * 無料お試しは別の文（subscription-trial.ts の buildTrialSubmitMessage）
+ */
+export var buildCheckoutSubmitMessage = (props) => {
+  if (props.locale === "en") {
+    const currency = "Prices are in Japanese yen (JPY). Your card issuer converts the amount to your currency.";
+    return props.mode === "prepaid"
+      ? `${currency} This is a one-time payment with no auto-renewal; your plan returns to Free when the period ends.`
+      : `${currency} You can cancel anytime from the plan page and keep your plan until the end of the paid period.`;
+  }
+  return props.mode === "prepaid"
+    ? "1回だけのお支払いで、自動更新はありません。期間が終わると無料プランに戻ります。"
+    : "プランのページからいつでも解約できます。解約しても、お支払い済みの期間の終わりまで使えます。";
+};
 export var postStripeForm = async (secretKey, params) => {
   const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
     method: "POST",
@@ -122,7 +139,8 @@ export var createSubscriptionCheckout = async (props) => {
   const nanoid = crypto.randomUUID();
   const params = new URLSearchParams();
   params.set("mode", "subscription");
-  params.set("success_url", `${props.origin}/plus/success`);
+  // 決済後の画面で課金の完了を数える（app-analytics の purchase は session_id があるときだけ数える）
+  params.set("success_url", `${props.origin}/plus/success?session_id={CHECKOUT_SESSION_ID}`);
   params.set("cancel_url", `${props.origin}/plus/cancel`);
   params.set("client_reference_id", props.userId);
   params.set("line_items[0][quantity]", "1");
@@ -153,7 +171,7 @@ export var createSubscriptionCheckout = async (props) => {
   params.set("subscription_data[metadata][interval]", interval);
   // 無料お試し（lib/subscription-trial.ts）: 決済画面に「7 日間無料、その後 ¥480/月」と出る。初月半額は付けない
   if (props.trialDays > 0) {
-    params.set("success_url", `${props.origin}/plus/success?trial=1`);
+    params.set("success_url", `${props.origin}/plus/success?trial=1&session_id={CHECKOUT_SESSION_ID}`);
     params.set("subscription_data[trial_period_days]", String(props.trialDays));
     // 支払い方法が無いままお試しが終わったら解約する（カードは必ず登録してもらう）
     params.set("subscription_data[trial_settings][end_behavior][missing_payment_method]", "cancel");
@@ -168,6 +186,7 @@ export var createSubscriptionCheckout = async (props) => {
     );
     return postStripeForm(props.secretKey, params);
   }
+  params.set("custom_text[submit][message]", buildCheckoutSubmitMessage({ mode: "subscription", locale: toCheckoutLocale(props.locale) }));
   // はじめてプランに入る人は初月半額（Stripe のクーポン）。クーポンが使えないときは通常の決済にする
   if (props.couponId) {
     const withCoupon = new URLSearchParams(params);
