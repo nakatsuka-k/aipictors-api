@@ -14,6 +14,7 @@ import { openRequestRoutes } from "./routes/open-requests"
 import { d1ProxyRoutes } from "./routes/d1-proxy"
 import { discordBotRoutes, discordRoutes } from "./routes/discord"
 import { imageGenerationRoutes } from "./routes/image-generation"
+import { generationRecipeRoutes, publicGenerationRecipeRoutes } from "./routes/generation-recipes"
 import { pointsRoutes } from "./routes/points"
 import { pictorRunRoutes } from "./routes/pictor-run"
 import { referralRoutes } from "./routes/referrals"
@@ -39,6 +40,8 @@ app.route("/internal/work-original-judgments", workOriginalJudgmentRoutes);
 app.route("/internal/app-push", appPushRoutes);
 app.route("/api/coins", publicCoinsRoutes);
 app.route("/internal/image-generation", imageGenerationRoutes);
+app.route("/internal/generation-recipes", generationRecipeRoutes);
+app.route("/api/generation-recipes", publicGenerationRecipeRoutes);
 app.route("/internal/d1", d1ProxyRoutes);
 app.route("/internal/points", pointsRoutes);
 app.route("/internal/referrals", referralRoutes);
