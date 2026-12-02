@@ -21,6 +21,8 @@ const createSchema = object({
   userId: string(),
   kind: union([literal("studio"), literal("generation")]),
   sourceNanoid: optional(nullable(string())),
+  /** 投稿した作品に付けるとき、その作品の ID（持ち主の確認は呼ぶ側で済ませる） */
+  workId: optional(nullable(string())),
   data: string(),
 })
 
@@ -31,6 +33,7 @@ generationRecipeRoutes.post("/", async (c) => {
   const parsed = safeParse(createSchema, await c.req.json())
   if (!parsed.success) return json({ error: "Invalid body" }, 400)
   const { userId, kind, sourceNanoid, data } = parsed.output
+  const workId = parsed.output.workId && /^[0-9]{1,12}$/.test(parsed.output.workId) ? parsed.output.workId : null
   if (new TextEncoder().encode(data).length > RECIPE_MAX_BYTES) return json({ error: "Recipe too large" }, 413)
   try {
     JSON.parse(data)
@@ -45,7 +48,10 @@ generationRecipeRoutes.post("/", async (c) => {
       "SELECT id, data FROM generation_recipes WHERE user_id = $1 AND source_nanoid = $2 ORDER BY created_at DESC LIMIT 1",
       [userId, sourceNanoid],
     )
-    if (existing && existing.data === data) return json({ error: null, data: { id: existing.id } })
+    if (existing && existing.data === data) {
+      if (workId) await db.execute("UPDATE generation_recipes SET work_id = $1 WHERE id = $2", [workId, existing.id])
+      return json({ error: null, data: { id: existing.id } })
+    }
   }
   const count = await db.queryOne(
     "SELECT COUNT(*) AS n FROM generation_recipes WHERE user_id = $1 AND created_at > $2",
@@ -54,14 +60,25 @@ generationRecipeRoutes.post("/", async (c) => {
   if (Number(count?.n ?? 0) >= RECIPE_DAILY_LIMIT) return json({ error: "Too many recipes today" }, 429)
   const id = newRecipeId()
   await db.execute(
-    "INSERT INTO generation_recipes(id, user_id, kind, source_nanoid, data, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
-    [id, userId, kind, sourceNanoid ?? null, data, now],
+    "INSERT INTO generation_recipes(id, user_id, kind, source_nanoid, work_id, data, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    [id, userId, kind, sourceNanoid ?? null, workId, data, now],
   )
   return json({ error: null, data: { id } })
 })
 
 /** 公開: ID から中身を返す（作った人の ID は返さない） */
 export const publicGenerationRecipeRoutes = new Hono2()
+/** 公開: 作品に付いている構成（いちばん新しいもの）の ID と種類だけ返す */
+publicGenerationRecipeRoutes.get("/by-work/:workId", async (c) => {
+  const workId = c.req.param("workId")
+  if (!/^[0-9]{1,12}$/.test(workId)) return json({ error: null, data: null })
+  const db = await getDb(c.env)
+  const row = await db.queryOne(
+    "SELECT id, kind FROM generation_recipes WHERE work_id = $1 ORDER BY created_at DESC LIMIT 1",
+    [workId],
+  )
+  return json({ error: null, data: row ? { id: row.id, kind: row.kind } : null })
+})
 publicGenerationRecipeRoutes.get("/:id", async (c) => {
   const id = c.req.param("id")
   if (!/^[a-z0-9]{6,16}$/.test(id)) return json({ error: "Not found" }, 404)

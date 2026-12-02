@@ -30,5 +30,17 @@ const g = await call("GET", `/api/generation-recipes/${a.body.data.id}`, undefin
 assert.equal(g.status, 200); assert.equal(g.body.data.kind, "studio"); assert.equal(g.body.data.data.config.prompt, "1girl"); assert.equal(g.body.data.userId, undefined)
 assert.equal((await call("GET", "/api/generation-recipes/zzzzzzzzzz", undefined, false)).status, 404)
 assert.equal((await call("GET", "/api/generation-recipes/..%2Fx", undefined, false)).status, 404)
+// 作品に付ける: 同じ履歴・同じ中身なら同じ ID のまま作品を付ける
+assert.equal((await call("GET", "/api/generation-recipes/by-work/123", undefined, false)).body.data, null)
+const w = await call("POST", "/internal/generation-recipes", { userId: "7", kind: "studio", sourceNanoid: "abc", workId: "123", data })
+assert.equal(w.body.data.id, a.body.data.id)
+const bw = await call("GET", "/api/generation-recipes/by-work/123", undefined, false)
+assert.equal(bw.body.data.id, a.body.data.id); assert.equal(bw.body.data.kind, "studio")
+// 新しく作るときも作品を付ける
+const n = await call("POST", "/internal/generation-recipes", { userId: "7", kind: "generation", sourceNanoid: "def", workId: "456", data })
+assert.equal((await call("GET", "/api/generation-recipes/by-work/456", undefined, false)).body.data.id, n.body.data.id)
+// 数字以外の作品 ID は付けない・読まない
+await call("POST", "/internal/generation-recipes", { userId: "7", kind: "generation", sourceNanoid: "ghi", workId: "x'1", data })
+assert.equal((await call("GET", "/api/generation-recipes/by-work/x1", undefined, false)).body.data, null)
 console.log("generation-recipes ok")
 await d1.dispose()
