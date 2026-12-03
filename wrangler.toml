@@ -58,6 +58,8 @@ LITE_TRIAL_DAYS = "7"
 LITE_DAY_TRIAL = "1"
 # 紹介特典を受け付けるか（"1" で受け付ける。空や "0" にすると、新しいひも付けと特典の付与を止める。成立済みの表示は残る。lib/referrals.ts）
 REFERRAL_ENABLED = "1"
+# 毎日の投稿ボーナスを付けるか（"1" で付ける。空や "0" にすると付与を止める。表示は止まった状態になる。lib/daily-post-bonus.ts）
+DAILY_POST_BONUS_ENABLED = "1"
 # カード変更用の Stripe カスタマーポータル設定（カード変更・請求履歴のみ。解約は /plus から）
 # Discord 連携: 実績のお祝いを投稿するチャンネル
 DISCORD_CELEBRATION_CHANNEL_ID = "1566510587398066276"

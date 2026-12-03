@@ -19,6 +19,7 @@ import { loraTrainingPodRoutes, loraTrainingRoutes } from "./routes/lora-trainin
 import { pointsRoutes } from "./routes/points"
 import { pictorRunRoutes } from "./routes/pictor-run"
 import { referralRoutes } from "./routes/referrals"
+import { dailyPostBonusRoutes } from "./routes/daily-post-bonus"
 import { stripeRoutes } from "./routes/stripe"
 import { subscriptionRoutes } from "./routes/subscriptions"
 import { supportRoutes } from "./routes/support"
@@ -46,6 +47,7 @@ app.route("/api/generation-recipes", publicGenerationRecipeRoutes);
 app.route("/internal/d1", d1ProxyRoutes);
 app.route("/internal/points", pointsRoutes);
 app.route("/internal/referrals", referralRoutes);
+app.route("/internal/daily-post-bonus", dailyPostBonusRoutes);
 app.route("/internal/pictor-run", pictorRunRoutes);
 app.route("/internal/subscriptions", subscriptionRoutes);
 app.route("/internal/user-models", userModelsRoutes);
