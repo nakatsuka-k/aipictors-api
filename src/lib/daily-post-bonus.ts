@@ -10,7 +10,7 @@ import { getNow } from "./db"
  * - 投稿の直後には付けない。投稿から 1 時間たっても公開のまま（削除・非表示・限定になっていない）の作品だけが対象で、5 分ごとの定期処理で付ける
  * - 同じ人が前に出した画像と同じ画像（image_hash_sha256）の投稿、同じ IP を使う別のアカウントが同じ日にすでに受け取っている場合
  *   （家族などを考えて 1 つの IP で 1 日 2 人まで）は付けない。付けなかった分は daily_post_bonus_skips に残す
- * - 数字を変えるときは、フロントの `app/lib/daily-post-bonus.ts` も直す
+ * - 数字は /internal/daily-post-bonus/status で画面に返すので、フロントには書かない（規約の文 app/assets/premium-coins-policy*.md の 4-3 だけ直す）
  */
 export var DAILY_POST_BONUS = { coins: 50, streakDays: 7, streakBonusCoins: 150 }
 export var DAILY_POST_BONUS_COIN_TTL_SECONDS = 7 * 86400
