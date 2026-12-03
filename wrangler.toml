@@ -48,7 +48,7 @@ migrations_dir = "migrations/genlog"
 [vars]
 # 動画生成を受け付けるか（"1" で受け付ける。空や "0" で新規の依頼を止める。設定は lib/video-generation-config.ts）
 # 作るのは外部 API（KreatorFlow、lib/kreatorflow-video.ts）。secret: KREATORFLOW_API_KEYS（1 本。同時 2 本。規約でキーを増やして上限を回避するのは不可）、KREATORFLOW_WEBHOOK_SECRET
-VIDEO_GENERATION_ENABLED = "test"  # "1" 全員 / "test" は下の user id だけ / 空 止める
+VIDEO_GENERATION_ENABLED = "1"  # "1" 全員 / "test" は下の user id だけ / 空 止める
 VIDEO_GENERATION_TEST_USER_IDS = "209425"
 PUBLIC_API_BASE_URL = "https://backend.aipictors.com"
 STRIPE_WEBHOOK_PATH = "/webhooks/stripe"
