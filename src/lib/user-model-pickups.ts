@@ -368,7 +368,7 @@ const ensurePickupHash = async (deps: PickupDeps, model: { id: string; kind: str
 /** 候補（点数つき）。管理画面と自動選定で使う */
 export const listPickupCandidates = async (deps: PickupDeps, weekStart = jstWeekStart(deps.now)) => {
   const [rows, recentPicks, usage] = await Promise.all([
-    deps.db.query<UserModelRow>("SELECT * FROM user_models WHERE status = 'READY'"),
+    deps.db.query<UserModelRow>("SELECT * FROM user_models WHERE status = 'READY' AND is_private = 0"),
     deps.db.query<RecentPick>(
       `SELECT p.week_start, p.model_id, m.user_id FROM user_model_pickups p LEFT JOIN user_models m ON m.id = p.model_id
         WHERE p.week_start >= $1 ORDER BY p.week_start DESC`,

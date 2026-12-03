@@ -64,6 +64,7 @@ await insertModel({ id: "bbbbbbbbbbbb", user_id: "301", name: "R18のモデル",
 await insertModel({ id: "cccccccccccc", user_id: "302", name: "他サービス不可", kind: "CHECKPOINT", source_url: "https://civitai.com/models/1",
   source_license: JSON.stringify({ allowCommercialUse: ["Image"] }), use_count: 900 })
 await insertModel({ id: "dddddddddddd", user_id: "400", name: "そこそこのチェックポイント", kind: "CHECKPOINT", use_count: 100 })
+await insertModel({ id: "ffffffffffff", user_id: "304", name: "非公開のLoRA", use_count: 9999, is_private: 1 })
 await insertModel({ id: "eeeeeeeeeeee", user_id: "303", name: "誰も使っていない", use_count: 1 })
 
 // ---- 生成（直近 7 日と、それより前） ----
@@ -87,6 +88,8 @@ const deps = { db, genlog, system: { core: CORE, activity: ACTIVITY }, now: NOW 
 const candidates = await p.listPickupCandidates(deps)
 const byId = Object.fromEntries(candidates.map((c: any) => [c.modelId, c]))
 assert.equal(candidates[0].modelId, "aaaaaaaaaaaa")
+// 非公開のモデルは候補に入らない
+assert.equal(byId["ffffffffffff"], undefined)
 assert.equal(byId.bbbbbbbbbbbb.excludedReason, "R18")
 assert.equal(byId.cccccccccccc.excludedReason, "取り込み（作者が別）")
 assert.equal(byId.eeeeeeeeeeee.excludedReason, "利用が少ない")

@@ -139,6 +139,9 @@ env.LORA_TRAINING_USER_IDS = ""
 const created = await call("POST", "/internal/lora-training/jobs", input())
 assert.equal(created.status, 200, JSON.stringify(created.body))
 assert.equal(created.body.data.status, "CHECKING")
+// 公開範囲の既定は公開
+assert.equal(created.body.data.isPrivate, false)
+assert.equal(Number((await db.queryOne("SELECT is_private AS p FROM lora_training_jobs WHERE id = $1", [created.body.data.id])).p), 0)
 const jobA = created.body.data.id
 assert.equal(await spent(jobA), 500)
 
@@ -224,6 +227,8 @@ assert.equal(model.trigger_words, "sorane_aip")
 assert.equal(model.base_model, "NOOBAI")
 assert.equal(model.thumbnail_url, "https://images.aipictors.com/sample.png")
 assert.equal(model.is_original, 1)
+assert.equal(Number(model.is_private), 0)
+assert.match(String(notifications.at(-1).args[1]), /みんなのモデルに登録/)
 assert.deepEqual(bucket.objects.get(`models/${sha256}.safetensors`), file)
 assert.match(String(notifications.at(-1).args[1]), /学習が終わりました/)
 
@@ -263,6 +268,53 @@ const late = (await call("POST", "/internal/lora-training/batches", { hours: 6, 
 await db.execute("UPDATE lora_training_batches SET deadline_at = $2 WHERE id = $1", [late.id, now + 600])
 assert.equal((await call("POST", "/internal/lora-training-pod/next", {}, late.token)).body.data.reason, "deadline")
 assert.equal((await db.queryOne("SELECT status FROM lora_training_jobs WHERE id = $1", [jobD])).status, "QUEUED")
+
+// ---- 非公開で申し込んだ LoRA は非公開のモデルとして登録される ----
+assert.equal((await call("POST", "/internal/lora-training/jobs", input({ userId: "104", isPrivate: "yes" }))).body.code, "INVALID_VISIBILITY")
+await addSub("104"); await premium("104", 600)
+const jobP = (await call("POST", "/internal/lora-training/jobs", input({ userId: "104", isPrivate: true, triggerWord: "private_p" }))).body.data
+assert.equal(jobP.isPrivate, true)
+await call("POST", "/internal/lora-training/check")
+await call("POST", `/internal/lora-training/batches/${late.id}/finish`, { status: "ABORTED", note: "next" })
+const pb = (await call("POST", "/internal/lora-training/batches", { hours: 6, maxCostUsd: 3 })).body.data
+const podP = (method: string, path: string, body?: unknown, raw?: Uint8Array) => call(method, `/internal/lora-training-pod${path}`, body, pb.token, raw)
+// 待ちの順は同じ秒だと決まらない。jobD を取ったら失敗にして、jobP が来るまで進める
+let picked = (await podP("POST", "/next", {})).body.data.job
+if (picked.id !== jobP.id) {
+  assert.equal(picked.id, jobD)
+  await podP("POST", `/jobs/${jobD}/finish`, { ok: false, error: "テスト" })
+  picked = (await podP("POST", "/next", {})).body.data.job
+}
+assert.equal(picked.id, jobP.id)
+const file2 = new Uint8Array(file)
+file2[total - 1] = 7 // sha256 を変える（本体の 1 バイト）
+const sha2 = Buffer.from(await crypto.subtle.digest("SHA-256", file2)).toString("hex")
+const upP = await podP("POST", `/jobs/${jobP.id}/upload`, { sha256: sha2, sizeBytes: total })
+assert.equal(upP.status, 200, JSON.stringify(upP.body))
+const partP = await podP("PUT", `/jobs/${jobP.id}/parts/1`, undefined, file2)
+const finP = await podP("POST", `/jobs/${jobP.id}/finish`, { ok: true, parts: [partP.body.data], trainSeconds: 100 })
+assert.equal(finP.body.data.status, "DONE", JSON.stringify(finP.body))
+const privModelId = finP.body.data.modelId
+assert.equal(Number((await db.queryOne("SELECT is_private AS p FROM user_models WHERE id = $1", [privModelId])).p), 1)
+assert.match(String(notifications.at(-1).args[1]), /非公開で登録/)
+// 本人だけが取得できる。他人・requesterId なしは 404、一覧にも出ない
+const um = (method: string, path: string, body?: unknown) => call(method, `/internal/user-models${path}`, body)
+assert.equal((await um("GET", `/${privModelId}?viewerUserId=104`)).body.data.isPrivate, true)
+assert.equal((await um("GET", `/${privModelId}?viewerUserId=105`)).status, 404)
+assert.equal((await um("GET", `/${privModelId}`)).status, 404)
+assert.ok(!(await um("GET", "")).body.data.models.some((m: any) => m.id === privModelId))
+assert.ok(!(await um("GET", "?userId=104")).body.data.models.some((m: any) => m.id === privModelId))
+assert.ok((await um("GET", "/mine/104")).body.data.models.some((m: any) => m.id === privModelId && m.isPrivate))
+// 他人は公開できない・本人が公開すると一覧に出る・公開したら戻せない（PATCH でも）
+assert.equal((await um("POST", `/${privModelId}/publish`, { userId: "105" })).status, 403)
+assert.equal((await um("PATCH", `/${privModelId}`, { userId: "104", isPrivate: true })).status, 200)
+assert.equal((await um("POST", `/${privModelId}/publish`, { userId: "104" })).body.data.isPrivate, false)
+assert.ok((await um("GET", "")).body.data.models.some((m: any) => m.id === privModelId))
+assert.equal((await um("GET", `/${privModelId}`)).status, 200)
+const back = await um("PATCH", `/${privModelId}`, { userId: "104", isPrivate: true })
+assert.equal(back.status, 409)
+assert.equal(back.body.code, "ALREADY_PUBLIC")
+assert.equal(Number((await db.queryOne("SELECT is_private AS p FROM user_models WHERE id = $1", [privModelId])).p), 0)
 
 console.log("lora-training ok")
 await d1.dispose()

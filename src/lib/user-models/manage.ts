@@ -6,11 +6,29 @@ import { requireRow } from "./queries"
 import { parseJsonArray, parseRecommendedSettings, readRecommendedSettings, toUserModel } from "./serialize"
 import type { UserModelRecommendedSettings, UserModelRow } from "./serialize"
 import { abortQuietly, shaLockKey } from "./upload"
+// ---- 公開範囲 ----
+
+const alreadyPublic = () =>
+  new UserModelError(409, "ALREADY_PUBLIC", "公開したモデルは非公開に戻せません。公開をやめたいときは運営にご連絡ください")
+
+/** 非公開 → 公開（本人だけ。すでに公開なら何もしない）。逆向きの API は無い */
+export const publishUserModel = async (db: Db, id: string, userIdInput: unknown, now: number) => {
+  const userId = requireUserId(userIdInput)
+  const row = await requireRow(db, id, { userId })
+  if (Number(row.is_private ?? 0) === 1) {
+    await db.execute("UPDATE user_models SET is_private = 0, updated_at = $2 WHERE id = $1 AND is_private = 1", [row.id, now])
+  }
+  return toUserModel((await requireRow(db, id, { userId })))
+}
+
 // ---- 編集・削除 ----
 
 export const updateUserModel = async (db: Db, id: string, input: Record<string, unknown>, now: number) => {
   const userId = requireUserId(input.userId)
   const row = await requireRow(db, id, { userId })
+  // 公開 → 非公開は受け付けない（一度公開したら戻せない）。非公開 → 公開は publishUserModel と同じ
+  if (input.isPrivate === true && Number(row.is_private ?? 0) !== 1) throw alreadyPublic()
+  if (input.isPrivate === false && Number(row.is_private ?? 0) === 1) await publishUserModel(db, id, userId, now)
   const e = parseEditable(input)
   if (e.baseModel === "MOSS" && row.kind !== "CHECKPOINT") {
     throw bad("UNSUPPORTED_BASE_MODEL", "MOSS Image はチェックポイントだけ選べます（LoRA にはまだ対応していません）")

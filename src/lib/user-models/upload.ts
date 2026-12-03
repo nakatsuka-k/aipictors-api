@@ -75,6 +75,8 @@ export type ReserveUserModelInput = {
   /** 登録者が作者か（未申告は null） */
   isOriginal?: boolean | null
   existingSizeMustMatch?: boolean
+  /** 非公開で登録する（学習した LoRA を本人だけが使う）。ふつうのアップロード・取り込みは公開 */
+  isPrivate?: boolean
 }
 
 export const reserveUserModelRow = async (deps: UserModelDeps, input: ReserveUserModelInput): Promise<"READY" | "UPLOADING"> => {
@@ -121,6 +123,7 @@ export const reserveUserModelRow = async (deps: UserModelDeps, input: ReserveUse
       jstMonthRange(deps.now).start,
       input.isImport ?? Boolean(input.source),
       input.isOriginal === undefined || input.isOriginal === null ? null : input.isOriginal ? 1 : 0,
+      input.isPrivate ? 1 : 0,
     ]
   // 判定に使う値は INSERT の前に読む（同じトランザクション。D1 は書き込みを 1 本ずつ順に実行するのでロックは要らない）
   const [stateResult, insertResult] = await deps.db.batch([
@@ -138,14 +141,14 @@ export const reserveUserModelRow = async (deps: UserModelDeps, input: ReserveUse
         INSERT INTO user_models(
           id, user_id, kind, name, description, base_model, trigger_words, recommended_weight, rating, tags,
           thumbnail_url, sample_image_urls, original_filename, sha256, size_bytes, r2_key, status, created_at, updated_at,
-          source_url, source_creator, source_license, source_base_model, import_status, recommended_settings, is_original
+          source_url, source_creator, source_license, source_base_model, import_status, recommended_settings, is_original, is_private
         )
         SELECT $1, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $3,
                CASE WHEN EXISTS (SELECT 1 FROM existing) THEN (SELECT size_bytes FROM existing) ELSE $15 END, $16,
                CASE WHEN EXISTS (SELECT 1 FROM existing) THEN 'READY' ELSE 'UPLOADING' END, $17, $17,
                $20, $21, $22, $23,
                CASE WHEN $20 IS NULL OR NOT $26 THEN NULL WHEN EXISTS (SELECT 1 FROM existing) THEN 'DONE' ELSE 'QUEUED' END,
-               $24, $27
+               $24, $27, $28
          WHERE (SELECT bytes FROM used)
                + CASE WHEN EXISTS (SELECT 1 FROM existing) THEN (SELECT size_bytes FROM existing) ELSE $15 END <= $18
            AND NOT EXISTS (SELECT 1 FROM mine)
@@ -255,6 +258,7 @@ export const createUserModelUpload = async (deps: UserModelDeps, input: Record<s
     source: found?.source ?? manualSource ?? undefined,
     isImport: false,
     isOriginal: found?.source ? null : authorship.isOriginal === true ? true : manualSource ? false : null,
+    isPrivate: input.isPrivate === true,
   })
   if (inserted === "READY") {
     return {

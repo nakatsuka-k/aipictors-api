@@ -254,6 +254,7 @@ export const startResultUpload = async (deps: UserModelDeps, batch, jobId: strin
     thumbnailUrl: sample ?? images[0],
     sampleImageUrls: sample ? [sample] : [],
     isOriginal: true,
+    isPrivate: Number(job.is_private ?? 0) === 1,
     recommendedSettings: recommendedPrompt(job) ? { qualityPrompt: `masterpiece, best quality, ${recommendedPrompt(job)}` } : undefined,
   })
   await deps.db.execute("UPDATE lora_training_jobs SET model_id = $2, phase = 'UPLOADING', updated_at = $3 WHERE id = $1", [job.id, result.modelId, deps.now])
@@ -289,7 +290,7 @@ export const finishJob = async (deps: UserModelDeps & { activity }, batch, jobId
       [job.id, Number.isFinite(Number(input.trainSeconds)) ? Math.round(Number(input.trainSeconds)) : null, now],
     )
     await db.execute("UPDATE lora_training_batches SET done_count = done_count + 1 WHERE id = $1", [batch.id])
-    await notifyUser(deps.activity, job.user_id, `LoRA「${truncate(job.model_name, 40)}」の学習が終わりました🎉 みんなのモデルに登録したので、すぐ生成に使えます。トリガーワード: ${job.trigger_word} /models/u/${job.model_id}`, now)
+    await notifyUser(deps.activity, job.user_id, `LoRA「${truncate(job.model_name, 40)}」の学習が終わりました🎉 ${Number(job.is_private ?? 0) === 1 ? "非公開で登録したので、あなただけがすぐ生成に使えます（公開にもできます）。" : "みんなのモデルに登録したので、すぐ生成に使えます。"}トリガーワード: ${job.trigger_word} /models/u/${job.model_id}`, now)
     return { status: "DONE", modelId: job.model_id }
   }
   if (job.model_id) {

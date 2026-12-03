@@ -32,7 +32,14 @@ export const requireRow = async (db: Db, id: string, opts: { userId?: string | n
   return row
 }
 
-export const getUserModel = async (db: Db, id: string) => toUserModel(await requireRow(db, id))
+/** 非公開のモデルは本人（viewerUserId）にしか見せない。他人・viewerUserId なしには存在しないのと同じ 404 */
+export const getUserModel = async (db: Db, id: string, viewerUserId?: string | null) => {
+  const row = await requireRow(db, id)
+  if (Number(row.is_private ?? 0) === 1 && (!viewerUserId || row.user_id !== viewerUserId)) {
+    throw new UserModelError(404, "NOT_FOUND", "モデルが見つかりません")
+  }
+  return toUserModel(row)
+}
 
 export type ListUserModelsQuery = {
   kind?: string | null
@@ -59,7 +66,7 @@ export const listUserModels = async (db: Db, query: ListUserModelsQuery) => {
   const offset = Math.max(0, Math.min(10000, Number.parseInt(String(query.offset ?? "0"), 10) || 0))
   const limit = Math.max(1, Math.min(100, Number.parseInt(String(query.limit ?? "30"), 10) || 30))
   const order = query.sort === "new" ? "created_at DESC, id DESC" : "use_count DESC, created_at DESC, id DESC"
-  const where = `status = 'READY'
+  const where = `status = 'READY' AND is_private = 0
       AND ($1 IS NULL OR kind = $1)
       AND ($2 IS NULL OR base_model = $2)
       AND ($3 IS NULL OR rating IN (SELECT value FROM json_each($3)))

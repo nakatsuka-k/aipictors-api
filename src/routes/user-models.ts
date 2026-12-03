@@ -19,6 +19,7 @@ import {
   listMyUserModels,
   listUserModels,
   markUserModelUsed,
+  publishUserModel,
   updateUserModel,
   uploadUserModelPart,
   verifyUserModelFile,
@@ -255,7 +256,15 @@ export const createUserModelsRoutes = (
     "/:id",
     handle(async (c) => {
       const { db } = await getDeps(c)
-      return getUserModel(db, param(c, "id"))
+      return getUserModel(db, param(c, "id"), c.req.query("viewerUserId"))
+    }),
+  )
+
+  routes.post(
+    "/:id/publish",
+    handle(async (c) => {
+      const { db, now } = await getDeps(c)
+      return publishUserModel(db, param(c, "id"), (await readJson(c)).userId, now)
     }),
   )
 

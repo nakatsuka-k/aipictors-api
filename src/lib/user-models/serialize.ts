@@ -39,6 +39,8 @@ export type UserModelRow = {
   addnet_hash?: string | null
   // 登録者が作者か（1 / 0 / NULL = 未申告）
   is_original?: number | string | null
+  // 1 = 非公開（本人だけが使える）。公開にしたら戻せない
+  is_private?: number | string | null
 }
 
 export const parseJsonArray = (value: string | null | undefined): string[] => {
@@ -211,6 +213,7 @@ export const toUserModel = (row: UserModelRow) => {
     importStatus: row.import_status ?? null,
     // 登録者が勧める生成設定（未設定は null）
     recommendedSettings: readRecommendedSettings(row.recommended_settings),
+    isPrivate: Number(row.is_private ?? 0) === 1,
     // 生成リクエストでの書き方（CONTRACT.md）
     fileName: `user_${row.id}.safetensors`,
     generationModel: row.kind === "CHECKPOINT" ? `user/${row.id}.safetensors` : null,

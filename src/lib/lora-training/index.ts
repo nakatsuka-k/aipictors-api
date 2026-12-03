@@ -127,7 +127,11 @@ export const parseCreateInput = (input: Record<string, unknown>) => {
     throw bad("IMAGE_COUNT", `画像は ${LORA_TRAINING_MIN_IMAGES}〜${LORA_TRAINING_MAX_IMAGES} 枚にしてください（いま ${unique.length} 枚）`)
   }
   if (input.consent !== true) throw bad("CONSENT_REQUIRED", "学習のルールへの同意が必要です")
-  return { kind, modelName, triggerWord, description, imageUrls: unique }
+  // 公開範囲。既定は公開。非公開（true）は本人だけが生成に使える。公開にしたあとは非公開に戻せない
+  if (input.isPrivate !== undefined && input.isPrivate !== null && typeof input.isPrivate !== "boolean") {
+    throw bad("INVALID_VISIBILITY", "公開範囲の指定が正しくありません")
+  }
+  return { kind, modelName, triggerWord, description, imageUrls: unique, isPrivate: input.isPrivate === true }
 }
 
 // ---- 表示 ----
@@ -157,6 +161,7 @@ export const toLoraTrainingJob = (row) => {
     refunded: row.refunded_at !== null && row.refunded_at !== undefined,
     phase: row.phase ?? null,
     modelId: row.model_id ?? null,
+    isPrivate: Number(row.is_private ?? 0) === 1,
     error: row.error ?? null,
     rejectReason: moderation?.rejectReason ?? null,
     trainSeconds: row.train_seconds === null || row.train_seconds === undefined ? null : Number(row.train_seconds),
@@ -255,15 +260,15 @@ export const createLoraTrainingJob = async (deps: { db; env: LoraTrainingEnv; no
   // 上限の確認と追加を 1 文で（同時に申し込まれても超えないように）
   const inserted = await db.query(
     `INSERT INTO lora_training_jobs(id, user_id, status, kind, model_name, trigger_word, description, image_urls, image_count,
-       base_model, coin_cost, free_spent, premium_spent, consent_at, created_at, updated_at)
-     SELECT $1, $2, 'CHECKING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $13
+       base_model, coin_cost, free_spent, premium_spent, consent_at, created_at, updated_at, is_private)
+     SELECT $1, $2, 'CHECKING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $13, $17
       WHERE (SELECT COUNT(*) FROM lora_training_jobs WHERE user_id = $2 AND created_at >= $14 AND status IN ('CHECKING','QUEUED','TRAINING','DONE')) < $15
         AND (SELECT COUNT(*) FROM lora_training_jobs WHERE created_at >= $14 AND status IN ('CHECKING','QUEUED','TRAINING','DONE')) < $16
      RETURNING id`,
     [
       id, userId, fields.kind, fields.modelName, fields.triggerWord, fields.description, JSON.stringify(fields.imageUrls),
       fields.imageUrls.length, LORA_TRAINING_BASE_MODEL, LORA_TRAINING_COIN_COST, Number(paid.freeSpent ?? 0), Number(paid.premiumSpent ?? 0),
-      now, dayStart, LORA_TRAINING_USER_DAILY_LIMIT, LORA_TRAINING_SITE_DAILY_LIMIT,
+      now, dayStart, LORA_TRAINING_USER_DAILY_LIMIT, LORA_TRAINING_SITE_DAILY_LIMIT, fields.isPrivate ? 1 : 0,
     ],
   )
   if (inserted.length === 0) {
