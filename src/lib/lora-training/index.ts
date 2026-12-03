@@ -39,12 +39,20 @@ export type LoraTrainingEnv = {
   LORA_TRAINING_ENABLED?: string
   /** 空でなければ、この利用者（カンマ区切りの userId）だけが使える（公開前の確認用） */
   LORA_TRAINING_USER_IDS?: string
+  /** 運営のテスト用アカウント（カンマ区切りの userId）。有料プランでなくても申し込める */
+  LORA_TRAINING_TEST_USER_IDS?: string
 }
+
+const idList = (value: string | undefined) => (value ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+
+/** 有料プランか、運営のテスト用アカウントなら使える */
+const isEligible = (env: LoraTrainingEnv, userId: string, planType: string) =>
+  planType !== "FREE" || idList(env.LORA_TRAINING_TEST_USER_IDS).includes(userId)
 
 /** 使えるか（機能のスイッチと、公開前の利用者の絞り込み） */
 export const loraTrainingAccess = (env: LoraTrainingEnv, userId: string) => {
   if (env.LORA_TRAINING_ENABLED !== "1") return { enabled: false, allowed: false }
-  const allow = (env.LORA_TRAINING_USER_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+  const allow = idList(env.LORA_TRAINING_USER_IDS)
   return { enabled: true, allowed: allow.length === 0 || allow.includes(userId) }
 }
 
@@ -179,7 +187,7 @@ export const getLoraTrainingInfo = async (deps: { db; env: LoraTrainingEnv; now:
     enabled: access.enabled,
     allowed: access.allowed,
     planType,
-    eligible: planType !== "FREE",
+    eligible: isEligible(env, userId, planType),
     coinCost: LORA_TRAINING_COIN_COST,
     minImages: LORA_TRAINING_MIN_IMAGES,
     maxImages: LORA_TRAINING_MAX_IMAGES,
@@ -230,7 +238,7 @@ export const createLoraTrainingJob = async (deps: { db; env: LoraTrainingEnv; no
   if (!access.enabled || !access.allowed) throw new LoraTrainingError(403, "DISABLED", "LoRA の学習はいま受け付けていません")
   const fields = parseCreateInput(input)
   const planType = await resolveCoinPlanType(db, userId, null, now)
-  if (planType === "FREE") throw new LoraTrainingError(403, "PLAN_REQUIRED", "LoRA の学習は有料プランの方だけ使えます")
+  if (!isEligible(env, userId, planType)) throw new LoraTrainingError(403, "PLAN_REQUIRED", "LoRA の学習は有料プランの方だけ使えます")
   const dayStart = jstDayStart(now)
   const counts = await db.queryOne(countsSql, [userId, dayStart])
   if (Number(counts?.user_today ?? 0) >= LORA_TRAINING_USER_DAILY_LIMIT) {

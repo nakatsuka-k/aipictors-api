@@ -118,6 +118,13 @@ assert.equal(lt.estimateStartAt(lt.jobsPerBatch() + 1, jst("2026-12-03T10:00:00"
 // 無料プランは使えない
 await premium("101", 2000)
 assert.equal((await call("POST", "/internal/lora-training/jobs", input())).body.code, "PLAN_REQUIRED")
+// 運営のテスト用アカウントは無料プランでも申し込める
+env.LORA_TRAINING_TEST_USER_IDS = "100"
+await premium("100", 600)
+const testJob = await call("POST", "/internal/lora-training/jobs", input({ userId: "100" }))
+assert.equal(testJob.status, 200, JSON.stringify(testJob.body))
+assert.equal((await call("POST", `/internal/lora-training/jobs/${testJob.body.data.id}/cancel`, { userId: "100" })).body.data.status, "CANCELED")
+env.LORA_TRAINING_TEST_USER_IDS = ""
 await addSub("101")
 // 入力の確認
 assert.equal((await call("POST", "/internal/lora-training/jobs", input({ consent: false }))).body.code, "CONSENT_REQUIRED")

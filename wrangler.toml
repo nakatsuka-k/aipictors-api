@@ -72,6 +72,8 @@ CREATOR_PAYOUT_WITHHOLDING_PPM = "102100"
 LORA_TRAINING_ENABLED = "1"
 # 空でなければ、この userId（カンマ区切り）だけが使える。公開前はテスト用の利用者だけにする（209198 = しずく）
 LORA_TRAINING_USER_IDS = "209198"
+# 運営のテスト用アカウント（有料プランでなくても申し込める。公開時もこのまま）
+LORA_TRAINING_TEST_USER_IDS = "209198"
 
 # Required secrets / vars (set via `wrangler secret put` or dashboard)
 # STRIPE_SECRET_KEY
