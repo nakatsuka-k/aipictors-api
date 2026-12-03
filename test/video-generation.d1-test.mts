@@ -63,7 +63,15 @@ assert.equal((await call("GET", "/internal/video-generation/status")).body.data.
 await premium("1", 5000); await addPlan("1", "STANDARD")
 let r = await create("1")
 assert.equal(r.status, 403); assert.equal(r.body.code, "VIDEO_GENERATION_DISABLED")
-env.VIDEO_GENERATION_ENABLED = "1"
+// "test" は VIDEO_GENERATION_TEST_USER_IDS の人だけ通す
+env.VIDEO_GENERATION_ENABLED = "test"; env.VIDEO_GENERATION_TEST_USER_IDS = "99, 98"
+await premium("99", 5000); await addPlan("99", "STANDARD")
+r = await create("99")
+assert.notEqual(r.body.code, "VIDEO_GENERATION_DISABLED")
+await premium("97", 5000); await addPlan("97", "STANDARD")
+r = await create("97")
+assert.equal(r.status, 403); assert.equal(r.body.code, "VIDEO_GENERATION_DISABLED")
+env.VIDEO_GENERATION_ENABLED = "1"; delete env.VIDEO_GENERATION_TEST_USER_IDS
 
 // 無料・未契約は不可（コインは減らない）
 await premium("2", 5000)

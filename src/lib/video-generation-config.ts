@@ -31,6 +31,14 @@ export const VIDEO_DURATIONS = [5, 10] as const
 
 export const VIDEO_MAX_PROMPT_LENGTH = 2000
 
-export const videoGenerationEnabled = (env: { VIDEO_GENERATION_ENABLED?: string }) => env.VIDEO_GENERATION_ENABLED === "1"
+// "1" = 全員、"test" = VIDEO_GENERATION_TEST_USER_IDS（カンマ区切りの user id）だけ、それ以外 = 止まっている。
+export const videoGenerationEnabled = (
+  env: { VIDEO_GENERATION_ENABLED?: string; VIDEO_GENERATION_TEST_USER_IDS?: string },
+  userId?: string | null,
+) => {
+  if (env.VIDEO_GENERATION_ENABLED === "1") return true
+  if (env.VIDEO_GENERATION_ENABLED !== "test" || !userId) return false
+  return (env.VIDEO_GENERATION_TEST_USER_IDS ?? "").split(",").map((v) => v.trim()).filter(Boolean).includes(String(userId))
+}
 
 export const videoCost = (quality: VideoQuality, durationSec: 5 | 10) => VIDEO_COSTS[quality][durationSec]

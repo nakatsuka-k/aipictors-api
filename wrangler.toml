@@ -47,7 +47,8 @@ migrations_dir = "migrations/genlog"
 
 [vars]
 # 動画生成（Wan2.2）を受け付けるか（"1" で受け付ける。空や "0" で新規の依頼を止める。設定は lib/video-generation-config.ts）
-VIDEO_GENERATION_ENABLED = ""
+VIDEO_GENERATION_ENABLED = "test"  # "1" 全員 / "test" は下の user id だけ / 空 止める
+VIDEO_GENERATION_TEST_USER_IDS = "209425"
 STRIPE_WEBHOOK_PATH = "/webhooks/stripe"
 # 今プランに入っていない人（はじめて・おかえり）の初月半額（Stripe のクーポン ID。空にすると止まる）
 FIRST_MONTH_COUPON_ID = "AIPICTORS_FIRST_MONTH_HALF"

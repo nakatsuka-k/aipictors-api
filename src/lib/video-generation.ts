@@ -116,7 +116,7 @@ export const getVideoGenerationStatus = async (
   )
   const limits = Object.entries(VIDEO_PLAN_LIMITS).map(([plan, v]) => ({ plan, ...v }))
   const data: Record<string, unknown> = {
-    enabled: videoGenerationEnabled(deps.env),
+    enabled: videoGenerationEnabled(deps.env, me?.userId),
     limits,
     costs,
     maxPending: VIDEO_MAX_PENDING,
@@ -209,8 +209,8 @@ export const createVideoGenerationTask = async (
   input: Record<string, unknown>,
 ) => {
   const { db, genlog, env, now } = deps
-  if (!videoGenerationEnabled(env)) throw new VideoGenerationError(403, "VIDEO_GENERATION_DISABLED", "動画生成はいま受け付けていません")
   const userId = typeof input.userId === "string" && input.userId !== "" ? input.userId : String(input.userId ?? "")
+  if (!videoGenerationEnabled(env, userId)) throw new VideoGenerationError(403, "VIDEO_GENERATION_DISABLED", "動画生成はいま受け付けていません")
   if (!userId || userId === "undefined") throw bad("INVALID_USER", "userId が必要です")
   const fields = parseCreateInput(input)
   const planType = await resolveCoinPlanType(db, userId, input.planType ?? null, now)
