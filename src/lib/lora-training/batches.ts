@@ -183,16 +183,50 @@ const podJob = async (db, batch, jobId: string) => {
   return job
 }
 
-export const recordProgress = async (db, batch, jobId: string, input: { phase?: string }, now: number) => {
+export const recordProgress = async (db, batch, jobId: string, input: { phase?: string; captions?: any }, now: number) => {
   const job = await podJob(db, batch, jobId)
   const phase = ["PREPARING", "TRAINING", "UPLOADING"].includes(input.phase) ? input.phase : null
   await db.execute("UPDATE lora_training_jobs SET phase = COALESCE($2, phase), updated_at = $3 WHERE id = $1 AND status = 'TRAINING'", [job.id, phase, now])
+  if (input.captions && typeof input.captions === "object") {
+    let moderation = {}
+    try { moderation = JSON.parse(job.moderation ?? "{}") ?? {} } catch {}
+    const list = (v) => (Array.isArray(v) ? v.filter((t) => typeof t === "string").slice(0, 60) : [])
+    moderation.captions = { pruned: list(input.captions.pruned), common: list(input.captions.common) }
+    await db.execute("UPDATE lora_training_jobs SET moderation = $2 WHERE id = $1", [job.id, JSON.stringify(moderation)])
+  }
   await db.execute("UPDATE lora_training_batches SET last_seen_at = $2 WHERE id = $1", [batch.id, now])
   return { ok: true }
 }
 
+/** 学習のときに付けたタグ（Pod が progress で送る）。moderation の JSON の captions に入れておく */
+const readCaptions = (job): { pruned: string[]; common: string[] } => {
+  try {
+    const captions = JSON.parse(job.moderation ?? "{}")?.captions ?? {}
+    const list = (v) => (Array.isArray(v) ? v.filter((t) => typeof t === "string" && t.length > 0 && t.length <= 60).slice(0, 30) : [])
+    return { pruned: list(captions.pruned), common: list(captions.common) }
+  } catch {
+    return { pruned: [], common: [] }
+  }
+}
+
+/**
+ * おすすめのプロンプト。トリガーワードだけだと、学習のときに「トリガーワードに覚えさせた」髪色・目の色などが出にくいので、
+ * 覚えさせた特徴（pruned）と、よく出たタグ（common）を足す
+ */
+export const recommendedPrompt = (job) => {
+  const { pruned, common } = readCaptions(job)
+  const tags = [...new Set([...pruned, ...common.slice(0, 8)])].filter((t) => t !== job.trigger_word)
+  return tags.length === 0 ? null : tags.join(", ")
+}
+
 const modelDescription = (job) => {
-  const lines = [job.description?.trim(), `Aipictors の LoRA 学習で作った${KIND_LABEL[job.kind] ?? ""} LoRA です（ベース: Illustrious / NoobAI 系 SDXL）。`, `トリガーワード: ${job.trigger_word}`]
+  const prompt = recommendedPrompt(job)
+  const lines = [
+    job.description?.trim(),
+    `Aipictors の LoRA 学習で作った${KIND_LABEL[job.kind] ?? ""} LoRA です（ベース: Illustrious / NoobAI 系 SDXL）。`,
+    `トリガーワード: ${job.trigger_word}`,
+    prompt ? `おすすめのプロンプト（学習した画像によく付いていたタグ。髪色や目の色もここで足すと出やすくなります）:\n${job.trigger_word}, ${prompt}` : null,
+  ]
   return lines.filter(Boolean).join("\n\n")
 }
 
@@ -220,6 +254,7 @@ export const startResultUpload = async (deps: UserModelDeps, batch, jobId: strin
     thumbnailUrl: sample ?? images[0],
     sampleImageUrls: sample ? [sample] : [],
     isOriginal: true,
+    recommendedSettings: recommendedPrompt(job) ? { qualityPrompt: `masterpiece, best quality, ${recommendedPrompt(job)}` } : undefined,
   })
   await deps.db.execute("UPDATE lora_training_jobs SET model_id = $2, phase = 'UPLOADING', updated_at = $3 WHERE id = $1", [job.id, result.modelId, deps.now])
   return { modelId: result.modelId, status: result.status, partSize: result.partSize, partCount: result.partCount }

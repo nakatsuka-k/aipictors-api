@@ -363,7 +363,10 @@ const truncate = (text: string, max: number) => (text.length > max ? `${text.sli
 
 const jstWall = (nowSec: number) => new Date((nowSec + JST) * 1000).toISOString().replace("T", " ").slice(0, 19)
 
-/** 通知の「お知らせ」タブ（workId 0・notifyType 0 の行。user-model-pickups と同じ） */
+/**
+ * 通知（notifyType 6 = 有料リクエストと同じ種別。「すべて」の一覧とベルの数字に入る。
+ * notifyType 0・workId 0 だと「コイン」タブにしか出ない）。commentId は 0（依頼ではない）。画面は文末の /models/... を開く
+ */
 export const notifyUser = async (activity, userId: string, message: string, nowSec: number) => {
   if (!activity) return
   const id = Number.parseInt(userId, 10)
@@ -372,7 +375,7 @@ export const notifyUser = async (activity, userId: string, message: string, nowS
     await activity
       .prepare(
         `INSERT INTO notifications (userId, workId, comment, stampId, ownerUserId, notifyInnerCount, notifyType, notifyTime, commentId)
-         VALUES (?1, 0, ?2, -1, -1, 0, 0, ?3, -1)`,
+         VALUES (?1, 0, ?2, -1, -1, 0, 6, ?3, 0)`,
       )
       .bind(id, message, jstWall(nowSec))
       .run()
