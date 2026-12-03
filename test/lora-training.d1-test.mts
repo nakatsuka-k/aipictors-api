@@ -145,7 +145,7 @@ assert.equal(created.body.data.status, "CHECKING")
 assert.equal(created.body.data.isPrivate, false)
 assert.equal(Number((await db.queryOne("SELECT is_private AS p FROM lora_training_jobs WHERE id = $1", [created.body.data.id])).p), 0)
 const jobA = created.body.data.id
-assert.equal(await spent(jobA), 500)
+assert.equal(await spent(jobA), 450)
 
 // 2 件目は R18 の子どもに見える画像（確認で却下・返却）
 const rejected = (await call("POST", "/internal/lora-training/jobs", input({ imageUrls: [...images(19), "https://images.aipictors.com/lora/nsfwchild.webp"] }))).body.data.id
@@ -160,7 +160,7 @@ const rows = Object.fromEntries((await db.query("SELECT id, status, refunded_at 
 assert.equal(rows[jobA].status, "QUEUED")
 assert.equal(rows[rejected].status, "REJECTED")
 assert.ok(rows[rejected].refunded_at)
-assert.equal(await refunded("101"), 500)
+assert.equal(await refunded("101"), 450)
 assert.match(String(notifications.at(-1).args[1]), /受け付けられませんでした/)
 // 却下された分は 1 日の回数に数えない
 const third = await call("POST", "/internal/lora-training/jobs", input({ modelName: "取り消す" }))
@@ -168,7 +168,7 @@ assert.equal(third.status, 200)
 // 待ちのうちは取り消せて全額返る
 const canceled = await call("POST", `/internal/lora-training/jobs/${third.body.data.id}/cancel`, { userId: "101" })
 assert.equal(canceled.body.data.status, "CANCELED")
-assert.equal(await refunded("101"), 1000)
+assert.equal(await refunded("101"), 900)
 assert.equal((await call("POST", `/internal/lora-training/jobs/${third.body.data.id}/cancel`, { userId: "101" })).status, 409)
 // 他人の依頼は取り消せない
 assert.equal((await call("POST", `/internal/lora-training/jobs/${jobA}/cancel`, { userId: "102" })).status, 409)
@@ -238,7 +238,7 @@ assert.match(String(notifications.at(-1).args[1]), /学習が終わりました/
 const next2 = await pod("POST", "/next", {})
 assert.equal(next2.body.data.job.id, jobB)
 assert.equal((await pod("POST", `/jobs/${jobB}/finish`, { ok: false, error: "使える画像が 3 枚しかありません" })).body.data.status, "FAILED")
-assert.equal(await refunded("102"), 500)
+assert.equal(await refunded("102"), 450)
 // もう無い
 assert.equal((await pod("POST", "/next", {})).body.data.reason, "empty")
 await pod("POST", "/done", {})
@@ -331,7 +331,7 @@ const addPlan = (u: string, type: string) =>
     [`sub_${u}`, u, type, now - 86400, now + 30 * 86400],
   )
 const coinCost = async (jobId: string) => Number((await db.queryOne("SELECT coin_cost AS c FROM lora_training_jobs WHERE id = $1", [jobId])).c)
-// ライト: 1 回目は無料、2 回目は 500 コイン
+// ライト: 1 回目は無料、2 回目は 450 コイン（有料プランは 10% 引き）
 await addPlan("201", "LITE"); await premium("201", 600)
 assert.equal((await call("GET", "/internal/lora-training/info/201")).body.data.freeSlotsLeft, 1)
 const lite1 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "201" }))).body.data
@@ -347,8 +347,8 @@ assert.equal((await call("GET", "/internal/lora-training/info/201")).body.data.f
 const lite2 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "201" }))).body.data
 assert.equal(await coinCost(lite2.id), 0)
 const lite3 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "201" }))).body.data
-assert.equal(await coinCost(lite3.id), 500)
-assert.equal(await spent(lite3.id), 500)
+assert.equal(await coinCost(lite3.id), 450)
+assert.equal(await spent(lite3.id), 450)
 // スタンダード: 2 回まで無料
 await addPlan("202", "STANDARD")
 const std1 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "202" }))).body.data

@@ -1,5 +1,5 @@
 // @ts-nocheck -- 他の lib と同じく Db の戻り値は緩く扱う
-// サイトで LoRA を学習する（有料プランの人だけ、1 回 500 コイン、失敗したら返す）。
+// サイトで LoRA を学習する（有料プランの人だけ。1 回 450 コイン（定価 500 コインの 10% 引き）、失敗したら返す）。
 // 毎月（JST の暦月）の無料枠: ライト 1 回・スタンダード 2 回・プレミアム 2 回。枠があれば先に使い、コインは使わない（coin_cost = 0 の行）。
 // 依頼は lora_training_jobs に入り、1 日 4 回（JST 3/9/15/21 時）のまとめ学習で順に学習する。
 // Pod の作成・削除は aipictors-cron の cron-lora-training。Pod は /internal/lora-training/pod/* に使い捨ての合言葉で次の依頼を聞き、
@@ -10,6 +10,11 @@ import { toHex } from "../auth"
 
 export const LORA_TRAINING_KINDS = ["CHARACTER", "OUTFIT", "STYLE"] as const
 export const LORA_TRAINING_COIN_COST = 500
+/** 有料プランは 10% 引き */
+export const LORA_TRAINING_PAID_PLAN_COIN_COST = 450
+/** そのプランが払うコイン（学習できるのは有料プランだけなので、有料は 450。無料プランの値は定価の表示用） */
+export const loraTrainingCoinCostFor = (planType: string) =>
+  planType === "FREE" ? LORA_TRAINING_COIN_COST : LORA_TRAINING_PAID_PLAN_COIN_COST
 /** 毎月の無料枠（回）。失敗・却下・取り消しの分は枠に戻る */
 export const LORA_TRAINING_FREE_SLOTS_BY_PLAN: Record<string, number> = { FREE: 0, LITE: 1, STANDARD: 2, PREMIUM: 2 }
 export const LORA_TRAINING_USER_DAILY_LIMIT = 2
@@ -211,7 +216,8 @@ export const getLoraTrainingInfo = async (deps: { db; env: LoraTrainingEnv; now:
     allowed: access.allowed,
     planType,
     eligible: isEligible(env, userId, planType),
-    coinCost: LORA_TRAINING_COIN_COST,
+    coinCost: loraTrainingCoinCostFor(planType),
+    baseCoinCost: LORA_TRAINING_COIN_COST,
     freeSlotsPerMonth: freeSlotsFor(env, planType),
     freeSlotsUsed: Number(freeUsed?.n ?? 0),
     freeSlotsLeft: Math.max(0, freeSlotsFor(env, planType) - Number(freeUsed?.n ?? 0)),
@@ -278,12 +284,13 @@ export const createLoraTrainingJob = async (deps: { db; env: LoraTrainingEnv; no
   const freeSlots = freeSlotsFor(env, planType)
   const freeUsed = Number((await db.queryOne(freeUsedSql, [userId, monthStart]))?.n ?? 0)
   const useFree = freeUsed < freeSlots
-  const coinCost = useFree ? 0 : LORA_TRAINING_COIN_COST
+  const price = loraTrainingCoinCostFor(planType)
+  const coinCost = useFree ? 0 : price
   const paid = useFree
     ? { ok: true, freeSpent: 0, premiumSpent: 0 }
-    : await consumeCoins({ db, userId, amount: LORA_TRAINING_COIN_COST, reason: "LoRA学習", source: "lora_training" })
+    : await consumeCoins({ db, userId, amount: price, reason: "LoRA学習", source: "lora_training" })
   if (!paid.ok) {
-    throw new LoraTrainingError(409, "INSUFFICIENT_COINS", `コインが足りません（${LORA_TRAINING_COIN_COST} コイン必要です）`)
+    throw new LoraTrainingError(409, "INSUFFICIENT_COINS", `コインが足りません（${price} コイン必要です）`)
   }
   const id = newLoraTrainingId()
   // 上限の確認と追加を 1 文で（同時に申し込まれても超えないように）
