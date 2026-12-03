@@ -26,7 +26,7 @@ import { runRequestJob } from "./lib/coin-requests/service"
 import { runOpenRequestJob } from "./lib/open-requests/service"
 import { runRankingPush, runWeeklyDigestPush } from "./lib/app-push"
 // 毎日 00:00 JST（15:00 UTC）に日次コインの失効・付与。00:30 JST に再実行して取りこぼしを拾う（何度実行しても同じ結果）
-const scheduled = async (controller, env, ctx) => {
+const scheduled = async (controller: ScheduledController, env: any, ctx: ExecutionContext) => {
   ctx.waitUntil(
     (async () => {
       const db = await getDb(env);

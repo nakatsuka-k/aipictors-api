@@ -47,13 +47,13 @@ export var transferSupportCoins = async (props) => {
         props.coinType
       ]
     );
-    if (existingTransfer && (existingTransfer.transferred_amount ?? 0) > 0 && existingTransfer.transferred_amount === amount && existingTransfer.sender_pt_added === ptAmount && existingTransfer.recipient_pt_added === ptAmount && existingTransfer.week_start_date === weekStartDate && Boolean(existingTransfer.is_anonymous) === isAnonymous) {
+    if (existingTransfer && (existingTransfer.transferred_amount ?? 0) > 0 && existingTransfer.transferred_amount === amount && existingTransfer.sender_pt_added === ptAmount && existingTransfer.recipient_pt_added === ptAmount && Boolean(existingTransfer.is_anonymous) === isAnonymous) {
       return {
         ok: true,
         transferredAmount: amount,
         senderPtAdded: ptAmount,
         recipientPtAdded: ptAmount,
-        weekStartDate,
+        weekStartDate: existingTransfer.week_start_date ?? weekStartDate,
         // 同じ source の送り直し（前の推しがすでに通っていた）。お知らせを二度出さない目印
         replayed: true
       };
@@ -130,7 +130,7 @@ export var transferSupportCoins = async (props) => {
     {
       text: `INSERT INTO coin_support_request_claims(source, sender_user_id, recipient_user_id, coin_type, coin_amount, pt_amount, week_start_date, created_at)
         SELECT $6, $1, $2, $4, $3, $8, $9, $7
-         WHERE $6 IS NOT NULL
+         WHERE $6 IS NOT NULL AND ${spentSql} = $3
         ON CONFLICT (source) DO NOTHING`,
       params
     },
@@ -264,13 +264,13 @@ export var transferSupportCoins = async (props) => {
           props.coinType
         ]
       );
-      if (existingTransfer && (existingTransfer.transferred_amount ?? 0) > 0 && existingTransfer.transferred_amount === amount && existingTransfer.sender_pt_added === ptAmount && existingTransfer.recipient_pt_added === ptAmount && existingTransfer.week_start_date === weekStartDate && Boolean(existingTransfer.is_anonymous) === isAnonymous) {
+      if (existingTransfer && (existingTransfer.transferred_amount ?? 0) > 0 && existingTransfer.transferred_amount === amount && existingTransfer.sender_pt_added === ptAmount && existingTransfer.recipient_pt_added === ptAmount && Boolean(existingTransfer.is_anonymous) === isAnonymous) {
         return {
           ok: true,
           transferredAmount: amount,
           senderPtAdded: ptAmount,
           recipientPtAdded: ptAmount,
-          weekStartDate,
+          weekStartDate: existingTransfer.week_start_date ?? weekStartDate,
           // 同じ source の送り直し（前の推しがすでに通っていた）。お知らせを二度出さない目印
           replayed: true
         };
