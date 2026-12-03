@@ -6,6 +6,7 @@ import { decideSupportEarnings } from "../lib/creator-payouts/eligibility"
 import { PREMIUM_SUPPORT_REJECTED_MESSAGE, SUPPORT_REJECTED_MESSAGE, SUPPORT_USER_ONLY_MESSAGE, getSupportRecipientSettings, getSupportRecipientStatus } from "../lib/coin-support/recipient"
 import { workIdFromSupportSource } from "../lib/creator-payouts/config"
 import { notifySupportReceived } from "../lib/coin-support/notify"
+import { checkSupportMessage, saveSupportMessage } from "../lib/coin-support/message"
 import { requireInternalAuth } from "../lib/auth"
 import { getSupportAvailableWeekStartDates, getSupportPeriodRanking, getSupportSummary, getSupportTotals, getSupportWeeklyRanking, grantSupportCoinsAdmin, revertSupportTransferBySource, transferSupportCoins } from "../lib/coin-support"
 import { getGeminiAllowance } from "../lib/gemini-allowance";
@@ -75,7 +76,9 @@ export var supportSchema = object({
   reason: optional(nullable(string())),
   source: optional(nullable(string())),
   // どの作品への推しか（全年齢の作品だけがクリエイター報酬になる）。作品コメントの推しは source から読む
-  workId: optional(nullable(union([string(), number()])))
+  workId: optional(nullable(union([string(), number()]))),
+  // 推しに添えるひとことメッセージ（任意。200 文字まで、コメントと同じ検査・ブロックに従う）
+  message: optional(nullable(string()))
 });
 export var revertSupportSchema = object({
   senderUserId: string(),
@@ -347,6 +350,16 @@ coinsRoutes.post("/support", async (c) => {
     workId: parsed.output.workId === null || parsed.output.workId === void 0 ? null : String(parsed.output.workId),
     source: parsed.output.source ?? null
   });
+  // ひとことメッセージの検査（コインを動かす前に断る。メッセージがなければ何もしない）
+  const messageCheck = await checkSupportMessage({
+    core: c.env.SYSTEM_CORE ?? null,
+    senderUserId: parsed.output.senderUserId,
+    recipientUserId: parsed.output.recipientUserId,
+    message: parsed.output.message
+  });
+  if (!messageCheck.ok) {
+    return json({ error: messageCheck.error, code: messageCheck.code }, messageCheck.status);
+  }
   const result = await transferSupportCoins({
     db,
     senderUserId: parsed.output.senderUserId,
@@ -365,6 +378,18 @@ coinsRoutes.post("/support", async (c) => {
     const error = result.code === "INVALID_AMOUNT" ? "Invalid amount" : result.code === "INVALID_RECIPIENT" ? "Cannot support yourself" : "Insufficient coins";
     return json({ error }, status);
   }
+  // 同じ source の送り直しではメッセージを付け直さない（最初の 1 回だけ）
+  const supportNow = getNow();
+  if (!result.replayed) {
+    await saveSupportMessage({
+      db,
+      senderUserId: parsed.output.senderUserId,
+      recipientUserId: parsed.output.recipientUserId,
+      source: parsed.output.source ?? null,
+      message: messageCheck.message,
+      now: supportNow
+    });
+  }
   // 受け取った人へのお知らせ（サイト内通知とプッシュ）。応答は待たせない。同じ source の送り直しでは出さない
   const notifying = result.replayed ? Promise.resolve(null) : notifySupportReceived({
     env: c.env,
@@ -376,7 +401,8 @@ coinsRoutes.post("/support", async (c) => {
     coinType: parsed.output.coinType,
     amount: result.transferredAmount ?? parsed.output.amount,
     isAnonymous: parsed.output.isAnonymous ?? false,
-    now: getNow()
+    message: messageCheck.message,
+    now: supportNow
   });
   try {
     c.executionCtx.waitUntil(notifying);

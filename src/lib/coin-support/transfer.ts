@@ -426,6 +426,7 @@ export var revertSupportTransferBySource = async (props) => {
            AND EXISTS (${targetSql})`,
       params
     },
+    { text: `DELETE FROM coin_support_messages WHERE transfer_id IN (SELECT id FROM (${targetSql}))`, params },
     { text: `DELETE FROM coin_support_transfers WHERE id IN (SELECT id FROM (${targetSql}))`, params }
   ]);
   const result = results[0].rows[0];

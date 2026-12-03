@@ -24,9 +24,12 @@ const supporterLabel = ({ senderName, isAnonymous }) =>
   isAnonymous ? "匿名のユーザー" : `${String(senderName ?? "").trim() || "ユーザー"}さん`
 
 /** 通知一覧の文面: 「◯◯さんがあなたを推しました（プレミアムコイン 10）」 */
-export const buildSupportNotificationMessage = ({ senderName, isAnonymous, coinType, amount }) => {
+export const buildSupportNotificationMessage = ({ senderName, isAnonymous, coinType, amount, message }) => {
   const coin = coinType === "PREMIUM" ? "プレミアムコイン" : "フリーコイン"
-  return `${supporterLabel({ senderName, isAnonymous })}が${SUPPORT_NOTIFICATION_PHRASE}（${coin} ${Number(amount ?? 0).toLocaleString("ja-JP")}）`
+  const base = `${supporterLabel({ senderName, isAnonymous })}が${SUPPORT_NOTIFICATION_PHRASE}（${coin} ${Number(amount ?? 0).toLocaleString("ja-JP")}）`
+  // ひとことメッセージは改行を空白にして 1 行で添える（長くても 200 文字まで）
+  const note = typeof message === "string" ? message.replace(/\s+/g, " ").trim() : ""
+  return note ? `${base}「${note}」` : base
 }
 
 /** プッシュの文面（ロック画面に出るので金額は書かない） */
@@ -66,19 +69,19 @@ const loadUserName = async (core, userId) => {
   }
 }
 
-export const notifySupportReceived = async ({ env, db, core, activity, senderUserId, recipientUserId, coinType, amount, isAnonymous, now }) => {
+export const notifySupportReceived = async ({ env, db, core, activity, senderUserId, recipientUserId, coinType, amount, isAnonymous, message, now }) => {
   try {
     if (!core || !activity || !/^\d+$/.test(String(recipientUserId ?? ""))) return { skipped: "disabled" }
     if (!(await shouldNotify(core, recipientUserId))) return { skipped: "setting" }
     const senderName = isAnonymous ? null : await loadUserName(core, senderUserId)
-    const message = buildSupportNotificationMessage({ senderName, isAnonymous, coinType, amount })
+    const text = buildSupportNotificationMessage({ senderName, isAnonymous, coinType, amount, message })
     const notifyTime = `${new Date((now + JST) * 1000).toISOString().slice(0, 23)}+00:00`
     await activity
       .prepare(
         `INSERT INTO notifications (userId, workId, comment, stampId, ownerUserId, notifyInnerCount, notifyType, notifyTime, commentId)
          VALUES (?1, 0, ?2, -1, -1, 0, 0, ?3, ?4)`,
       )
-      .bind(Number(recipientUserId), message, notifyTime, toSenderColumn({ senderUserId, isAnonymous }))
+      .bind(Number(recipientUserId), text, notifyTime, toSenderColumn({ senderUserId, isAnonymous }))
       .run()
     let pushed = 0
     if (db && (await claimPushSend(db, recipientUserId, "support", `${now}:${senderUserId}`, now, SUPPORT_PUSH_INTERVAL))) {

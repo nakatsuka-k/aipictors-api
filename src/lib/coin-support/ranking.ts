@@ -352,7 +352,8 @@ export var getSupportSummary = async (props) => {
             coin_type AS "coinType",
             coin_amount AS "coinAmount",
             pt_amount AS "ptAmount",
-            created_at AS "createdAt"
+            created_at AS "createdAt",
+            (SELECT m.message FROM coin_support_messages m WHERE m.transfer_id = coin_support_transfers.id) AS "message"
        FROM coin_support_transfers
       WHERE recipient_user_id = $1
       ORDER BY created_at DESC, id DESC
