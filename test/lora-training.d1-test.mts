@@ -1,0 +1,261 @@
+// サイトで LoRA を学習する（routes/lora-training.ts・lib/lora-training）。Miniflare の D1 と簡易 R2 モックで、
+// 申し込み → コイン → 画像の確認 → バッチ → Pod の取り出し → 本人のモデルとして登録 → 失敗の返却 までを通す
+import assert from "node:assert/strict"
+
+const API = process.env.API_SRC ?? new URL("../src", import.meta.url).pathname
+const { app } = await import(`${API}/app.ts`)
+const coins = await import(`${API}/lib/coins.ts`)
+const lt = await import(`${API}/lib/lora-training/index.ts`)
+import { createTestD1 } from "./d1.mts"
+
+const d1 = await createTestD1()
+const db = d1.db
+
+const readAll = async (value: any) => new Uint8Array(await new Response(value).arrayBuffer())
+class MockBucket {
+  objects = new Map<string, Uint8Array>()
+  uploads = new Map<string, { key: string; parts: Map<number, Uint8Array> }>()
+  seq = 0
+  async createMultipartUpload(key: string) {
+    const uploadId = `up${++this.seq}`
+    this.uploads.set(uploadId, { key, parts: new Map() })
+    return { key, uploadId }
+  }
+  resumeMultipartUpload(key: string, uploadId: string) {
+    const get = () => {
+      const u = this.uploads.get(uploadId)
+      if (!u || u.key !== key) throw new Error("NoSuchUpload")
+      return u
+    }
+    return {
+      uploadPart: async (partNumber: number, value: any) => {
+        const bytes = await readAll(value)
+        get().parts.set(partNumber, bytes)
+        return { partNumber, etag: `etag-${partNumber}-${bytes.length}` }
+      },
+      complete: async (parts: Array<{ partNumber: number }>) => {
+        const u = get()
+        const chunks = parts.map((p) => u.parts.get(p.partNumber)!)
+        const out = new Uint8Array(chunks.reduce((n, b) => n + b.length, 0))
+        let o = 0
+        for (const b of chunks) { out.set(b, o); o += b.length }
+        this.objects.set(key, out)
+        this.uploads.delete(uploadId)
+        return { key, size: out.length }
+      },
+      abort: async () => { this.uploads.delete(uploadId) },
+    }
+  }
+  async get(key: string) { const b = this.objects.get(key); return b ? { size: b.length, body: new Blob([b]).stream() } : null }
+  async delete(key: string) { this.objects.delete(key) }
+}
+
+// 判定サーバーの代わり。URL に "nsfwchild" があれば子どもに見える R18、"photo" があれば実写
+const taggerCalls: number[] = []
+const IMAGE_TAGGER = {
+  fetch: async (_url: string, init: any) => {
+    const { images } = JSON.parse(init.body)
+    taggerCalls.push(images.length)
+    return Response.json({
+      images: images.map((url: string) => ({
+        url,
+        level: url.includes("nsfwchild") ? "R18" : url.includes("r15") ? "R15" : "G",
+        scores: { child: url.includes("nsfwchild") ? 0.9 : 0.1, realistic: url.includes("photo") ? 0.9 : 0.05 },
+      })),
+    })
+  },
+}
+const notifications: any[] = []
+const SYSTEM_ACTIVITY = {
+  prepare: (sql: string) => ({ bind: (...args: unknown[]) => ({ run: async () => { notifications.push({ sql, args }) } }) }),
+}
+const bucket = new MockBucket()
+const env: Record<string, unknown> = {
+  DB: d1.DB, GENLOG: d1.GENLOG, USER_MODELS: bucket, INTERNAL_API_TOKEN: "internal",
+  LORA_TRAINING_ENABLED: "1", LORA_TRAINING_USER_IDS: "", IMAGE_TAGGER, SYSTEM_ACTIVITY,
+}
+const ctx = { waitUntil: (p: Promise<unknown>) => p, passThroughOnException: () => {} }
+const call = async (method: string, path: string, body?: unknown, auth: string | null = "internal", raw?: Uint8Array) => {
+  const headers: Record<string, string> = {}
+  if (auth) headers.authorization = `Bearer ${auth}`
+  let payload: BodyInit | undefined
+  if (raw) { payload = raw; headers["content-length"] = String(raw.length) } else if (body !== undefined) { payload = JSON.stringify(body); headers["content-type"] = "application/json" }
+  const res = await app.fetch(new Request(`http://api.test${path}`, { method, headers, body: payload }), env, ctx)
+  return { status: res.status, body: (await res.json()) as { error: string | null; code?: string; data: any } }
+}
+
+const now = Math.floor(Date.now() / 1000)
+const addSub = (u: string) =>
+  db.execute(
+    `INSERT INTO subscriptions(nanoid, user_id, type, status, is_disabled, created_at, current_period_start, current_period_end, stripe_subscription_id)
+     VALUES ($1, $2, 'LITE', 'paid', 0, $3, $3, $4, $1)`,
+    [`sub_${u}`, u, now - 86400, now + 30 * 86400],
+  )
+const premium = async (u: string, n: number) => coins.grantCoins({ db, userId: u, freeCoins: 0, premiumCoins: n, kind: "GRANT", reason: "test", source: "test", now })
+// 有料プランは日次のフリーコインが先に使われるので、使った量は依頼の行、返した量は台帳で見る
+const spent = async (jobId: string) => {
+  const row = await db.queryOne("SELECT free_spent + premium_spent AS n FROM lora_training_jobs WHERE id = $1", [jobId])
+  return Number(row.n)
+}
+const refunded = async (u: string) => {
+  const row = await db.queryOne("SELECT COALESCE(SUM(delta),0) AS n FROM coin_ledger WHERE user_id = $1 AND source = 'lora_training_refund'", [u])
+  return Number(row.n)
+}
+const images = (n: number, tag = "ok") => Array.from({ length: n }, (_, i) => `https://images.aipictors.com/lora/${tag}-${i}.webp`)
+const input = (extra: Record<string, unknown> = {}) => ({
+  userId: "101", kind: "CHARACTER", modelName: "ソラネ", triggerWord: "sorane_aip", imageUrls: images(20), consent: true, ...extra,
+})
+
+// ---- 時刻の計算 ----
+const jst = (s: string) => Math.floor(Date.parse(`${s}+09:00`) / 1000)
+assert.equal(lt.nextLoraTrainingRunAt(jst("2026-12-03T10:00:00")), jst("2026-12-03T15:00:00"))
+assert.equal(lt.nextLoraTrainingRunAt(jst("2026-12-03T21:00:00")), jst("2026-12-04T03:00:00"))
+assert.equal(lt.nextLoraTrainingRunAt(jst("2026-12-03T02:59:59")), jst("2026-12-03T03:00:00"))
+assert.equal(lt.estimateStartAt(1, jst("2026-12-03T10:00:00"), false), jst("2026-12-03T15:00:00"))
+assert.equal(lt.estimateStartAt(lt.jobsPerBatch() + 1, jst("2026-12-03T10:00:00"), false), jst("2026-12-03T21:00:00"))
+
+// ---- 申し込み ----
+// 無料プランは使えない
+await premium("101", 2000)
+assert.equal((await call("POST", "/internal/lora-training/jobs", input())).body.code, "PLAN_REQUIRED")
+await addSub("101")
+// 入力の確認
+assert.equal((await call("POST", "/internal/lora-training/jobs", input({ consent: false }))).body.code, "CONSENT_REQUIRED")
+assert.equal((await call("POST", "/internal/lora-training/jobs", input({ imageUrls: images(10) }))).body.code, "IMAGE_COUNT")
+assert.equal((await call("POST", "/internal/lora-training/jobs", input({ triggerWord: "ソラネ" }))).body.code, "INVALID_TRIGGER")
+assert.equal((await call("POST", "/internal/lora-training/jobs", input({ imageUrls: [...images(19), "https://evil.example/x.png"] }))).body.code, "INVALID_IMAGE")
+// 公開前の絞り込み
+env.LORA_TRAINING_USER_IDS = "999"
+assert.equal((await call("POST", "/internal/lora-training/jobs", input())).status, 403)
+env.LORA_TRAINING_USER_IDS = ""
+
+const created = await call("POST", "/internal/lora-training/jobs", input())
+assert.equal(created.status, 200, JSON.stringify(created.body))
+assert.equal(created.body.data.status, "CHECKING")
+const jobA = created.body.data.id
+assert.equal(await spent(jobA), 500)
+
+// 2 件目は R18 の子どもに見える画像（確認で却下・返却）
+const rejected = (await call("POST", "/internal/lora-training/jobs", input({ imageUrls: [...images(19), "https://images.aipictors.com/lora/nsfwchild.webp"] }))).body.data.id
+// 1 日 2 回まで
+assert.equal((await call("POST", "/internal/lora-training/jobs", input())).body.code, "USER_DAILY_LIMIT")
+
+// 画像の確認（cron と同じ処理）
+const checked = await call("POST", "/internal/lora-training/check")
+assert.equal(checked.body.data.checked, 2)
+assert.deepEqual(taggerCalls, [20, 20])
+const rows = Object.fromEntries((await db.query("SELECT id, status, refunded_at FROM lora_training_jobs")).map((r: any) => [r.id, r]))
+assert.equal(rows[jobA].status, "QUEUED")
+assert.equal(rows[rejected].status, "REJECTED")
+assert.ok(rows[rejected].refunded_at)
+assert.equal(await refunded("101"), 500)
+assert.match(String(notifications.at(-1).args[1]), /受け付けられませんでした/)
+// 却下された分は 1 日の回数に数えない
+const third = await call("POST", "/internal/lora-training/jobs", input({ modelName: "取り消す" }))
+assert.equal(third.status, 200)
+// 待ちのうちは取り消せて全額返る
+const canceled = await call("POST", `/internal/lora-training/jobs/${third.body.data.id}/cancel`, { userId: "101" })
+assert.equal(canceled.body.data.status, "CANCELED")
+assert.equal(await refunded("101"), 1000)
+assert.equal((await call("POST", `/internal/lora-training/jobs/${third.body.data.id}/cancel`, { userId: "101" })).status, 409)
+// 他人の依頼は取り消せない
+assert.equal((await call("POST", `/internal/lora-training/jobs/${jobA}/cancel`, { userId: "102" })).status, 409)
+
+// 表示
+const info = await call("GET", "/internal/lora-training/info/101")
+assert.equal(info.body.data.eligible, true)
+assert.equal(info.body.data.queueLength, 1)
+const shown = info.body.data.jobs.find((j: any) => j.id === jobA)
+assert.equal(shown.queuePosition, 1)
+assert.ok(shown.estimatedStartAt >= info.body.data.nextRunAt)
+
+// ---- バッチ ----
+// 2 人目の依頼（学習に失敗する役）
+await addSub("102"); await premium("102", 600)
+const jobB = (await call("POST", "/internal/lora-training/jobs", input({ userId: "102", kind: "STYLE", triggerWord: "style_b" }))).body.data.id
+await call("POST", "/internal/lora-training/check")
+const state = await call("GET", "/internal/lora-training/batches/state")
+assert.equal(state.body.data.queued, 2)
+assert.equal(state.body.data.batch, null)
+const batch = (await call("POST", "/internal/lora-training/batches", { hours: 6, maxCostUsd: 3 })).body.data
+assert.match(batch.token, /^[0-9a-z]{48}$/)
+// 動いているバッチがあれば作らない
+assert.equal((await call("POST", "/internal/lora-training/batches", { hours: 6, maxCostUsd: 3 })).body.data, null)
+await call("POST", `/internal/lora-training/batches/${batch.id}/pod`, { podId: "pod1", gpu: "RTX 4090", costPerHour: 0.34 })
+
+// Pod: 合言葉が違えば 401。INTERNAL_API_TOKEN でも入れない
+assert.equal((await call("POST", "/internal/lora-training-pod/next", {}, "wrong-token-wrong-token-wrong-token")).status, 401)
+assert.equal((await call("POST", "/internal/lora-training-pod/next", {}, "internal")).status, 401)
+const pod = (method: string, path: string, body?: unknown, raw?: Uint8Array) => call(method, `/internal/lora-training-pod${path}`, body, batch.token, raw)
+
+const next1 = await pod("POST", "/next", {})
+assert.equal(next1.body.data.job.id, jobA)
+assert.equal(next1.body.data.job.images.length, 20)
+assert.equal(next1.body.data.job.baseModel.filename, "oneObsession_15Noobai.safetensors")
+await pod("POST", `/jobs/${jobA}/progress`, { phase: "TRAINING" })
+
+// 出来た LoRA（テスト用の小さな safetensors）を本人のモデルとしてアップロード
+const HEADER_LEN = 512
+const total = 4096
+const file = new Uint8Array(total)
+new DataView(file.buffer).setBigUint64(0, BigInt(HEADER_LEN), true)
+const header = JSON.stringify({ __metadata__: { ss_network_module: "networks.lora", ss_base_model_version: "sdxl_base_v1-0" }, "lora_unet_x.lora_down.weight": { dtype: "U8", shape: [total - 8 - HEADER_LEN], data_offsets: [0, total - 8 - HEADER_LEN] } }).padEnd(HEADER_LEN, " ")
+file.set(new TextEncoder().encode(header), 8)
+const sha256 = Buffer.from(await crypto.subtle.digest("SHA-256", file)).toString("hex")
+const up = await pod("POST", `/jobs/${jobA}/upload`, { sha256, sizeBytes: total, sampleImageUrl: "https://images.aipictors.com/sample.png" })
+assert.equal(up.status, 200, JSON.stringify(up.body))
+assert.equal(up.body.data.partCount, 1)
+const part = await pod("PUT", `/jobs/${jobA}/parts/1`, undefined, file)
+assert.equal(part.status, 200, JSON.stringify(part.body))
+const fin = await pod("POST", `/jobs/${jobA}/finish`, { ok: true, parts: [part.body.data], trainSeconds: 1200 })
+assert.equal(fin.body.data.status, "DONE")
+const model = await db.queryOne("SELECT * FROM user_models WHERE id = $1", [fin.body.data.modelId])
+assert.equal(model.user_id, "101")
+assert.equal(model.status, "READY")
+assert.equal(model.kind, "LORA")
+assert.equal(model.trigger_words, "sorane_aip")
+assert.equal(model.base_model, "NOOBAI")
+assert.equal(model.thumbnail_url, "https://images.aipictors.com/sample.png")
+assert.equal(model.is_original, 1)
+assert.deepEqual(bucket.objects.get(`models/${sha256}.safetensors`), file)
+assert.match(String(notifications.at(-1).args[1]), /学習が終わりました/)
+
+// 2 件目は Pod が失敗を報告 → 失敗にしてコインを返す
+const next2 = await pod("POST", "/next", {})
+assert.equal(next2.body.data.job.id, jobB)
+assert.equal((await pod("POST", `/jobs/${jobB}/finish`, { ok: false, error: "使える画像が 3 枚しかありません" })).body.data.status, "FAILED")
+assert.equal(await refunded("102"), 500)
+// もう無い
+assert.equal((await pod("POST", "/next", {})).body.data.reason, "empty")
+await pod("POST", "/done", {})
+
+// ---- Pod が途中で止まった: 学習中の依頼は待ちに戻る（2 回目で失敗・返却） ----
+await addSub("103"); await premium("103", 600)
+const jobC = (await call("POST", "/internal/lora-training/jobs", input({ userId: "103" }))).body.data.id
+await call("POST", "/internal/lora-training/check")
+const closed = await call("POST", `/internal/lora-training/batches/${batch.id}/finish`, { status: "DONE" })
+assert.equal(closed.body.data.status, "DONE")
+assert.equal(closed.body.data.doneCount, 1)
+assert.equal(closed.body.data.failedCount, 1)
+// 閉じたバッチの合言葉はもう使えない
+assert.equal((await pod("POST", "/next", {})).status, 401)
+for (let attempt = 1; attempt <= 2; attempt++) {
+  const b = (await call("POST", "/internal/lora-training/batches", { hours: 6, maxCostUsd: 3 })).body.data
+  const n = await call("POST", "/internal/lora-training-pod/next", {}, b.token)
+  assert.equal(n.body.data.job.id, jobC)
+  await call("POST", `/internal/lora-training/batches/${b.id}/finish`, { status: "ABORTED", note: "pod lost" })
+  const row = await db.queryOne("SELECT status, attempts, refunded_at FROM lora_training_jobs WHERE id = $1", [jobC])
+  assert.equal(row.status, attempt === 1 ? "QUEUED" : "FAILED")
+  if (attempt === 2) assert.ok(row.refunded_at)
+}
+
+// 締め切りが近いバッチは依頼を渡さない
+const jobD = (await call("POST", "/internal/lora-training/jobs", input({ userId: "103", modelName: "D" }))).body.data.id
+await call("POST", "/internal/lora-training/check")
+const late = (await call("POST", "/internal/lora-training/batches", { hours: 6, maxCostUsd: 3 })).body.data
+await db.execute("UPDATE lora_training_batches SET deadline_at = $2 WHERE id = $1", [late.id, now + 600])
+assert.equal((await call("POST", "/internal/lora-training-pod/next", {}, late.token)).body.data.reason, "deadline")
+assert.equal((await db.queryOne("SELECT status FROM lora_training_jobs WHERE id = $1", [jobD])).status, "QUEUED")
+
+console.log("lora-training ok")
+await d1.dispose()

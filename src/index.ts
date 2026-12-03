@@ -13,6 +13,8 @@ import { rollupYesterdayEvents } from "./lib/event-log"
 import { runDiscordSyncBatch, sendCoinExpiryDms } from "./lib/discord"
 import { getStripeCustomerEmail } from "./routes/subscriptions"
 import { runWeeklyPickup } from "./lib/user-model-pickups"
+import { checkPendingLoraTrainingJobs } from "./lib/lora-training"
+import { taggerClassify } from "./routes/lora-training"
 import { pickupDepsFromEnv } from "./routes/user-model-pickups"
 import { runUserEventDigest } from "./lib/user-event-digest"
 import { runCreatorPayoutJob } from "./lib/creator-payouts"
@@ -95,6 +97,12 @@ const scheduled = async (controller, env, ctx) => {
           return null;
         });
         if (referral && referral.granted > 0) console.log(JSON.stringify({ event: "referral.action_rewards.done", ...referral }));
+        // LoRA の学習の依頼の画像の確認（image-tagger。確認待ちがなければ 1 文読むだけ）
+        const loraCheck = await checkPendingLoraTrainingJobs({ db, now: getNow(), classify: taggerClassify(env), activity: env.SYSTEM_ACTIVITY ?? null }).catch((error) => {
+          console.log(JSON.stringify({ event: "lora_training.check_failed", message: String(error?.message ?? error) }));
+          return null;
+        });
+        if (loraCheck && loraCheck.checked > 0) console.log(JSON.stringify({ event: "lora_training.check_done", ...loraCheck }));
         // 今週のピックアップモデル（週が変わって最初の回で選ぶ。決まっていれば読むだけ。モデルが使えなくなっていたら選び直す）
         const pickup = await runWeeklyPickup(await pickupDepsFromEnv(env)).catch((error) => {
           console.log(JSON.stringify({ event: "user_models.pickup.failed", message: String(error?.message ?? error) }));

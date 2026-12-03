@@ -15,6 +15,7 @@ import { d1ProxyRoutes } from "./routes/d1-proxy"
 import { discordBotRoutes, discordRoutes } from "./routes/discord"
 import { imageGenerationRoutes } from "./routes/image-generation"
 import { generationRecipeRoutes, publicGenerationRecipeRoutes } from "./routes/generation-recipes"
+import { loraTrainingPodRoutes, loraTrainingRoutes } from "./routes/lora-training"
 import { pointsRoutes } from "./routes/points"
 import { pictorRunRoutes } from "./routes/pictor-run"
 import { referralRoutes } from "./routes/referrals"
@@ -48,6 +49,9 @@ app.route("/internal/referrals", referralRoutes);
 app.route("/internal/pictor-run", pictorRunRoutes);
 app.route("/internal/subscriptions", subscriptionRoutes);
 app.route("/internal/user-models", userModelsRoutes);
+app.route("/internal/lora-training", loraTrainingRoutes);
+// 学習の Pod 向け（バッチごとの合言葉で認証。INTERNAL_API_TOKEN は使わない）
+app.route("/internal/lora-training-pod", loraTrainingPodRoutes);
 app.route("/internal/user-model-pickups", userModelPickupRoutes);
 app.route("/internal/users", userRoutes);
 app.route("/admin", adminRoutes);
