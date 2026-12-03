@@ -16,6 +16,8 @@ import { getStripeCustomerEmail } from "./routes/subscriptions"
 import { runWeeklyPickup } from "./lib/user-model-pickups"
 import { checkPendingLoraTrainingJobs } from "./lib/lora-training"
 import { taggerClassify } from "./routes/lora-training"
+import { processVideoQueue } from "./lib/video-generation"
+import { runKreatorflowVideoJobs } from "./lib/kreatorflow-video"
 import { pickupDepsFromEnv } from "./routes/user-model-pickups"
 import { runUserEventDigest } from "./lib/user-event-digest"
 import { runCreatorPayoutJob } from "./lib/creator-payouts"
@@ -27,6 +29,22 @@ const scheduled = async (controller, env, ctx) => {
   ctx.waitUntil(
     (async () => {
       const db = await getDb(env);
+      // 1 分ごと: 動画生成（画像の確認 → 外部 API への送信、生成中の確認と mp4 の保存）。何もなければ GENLOG を 2〜3 回読むだけ
+      if (controller?.cron === "* * * * *") {
+        const deps = { db, genlog: await getGenlogDb(env), env, now: getNow(), classify: taggerClassify(env) };
+        const jobs = await runKreatorflowVideoJobs(deps).catch((error) => {
+          console.log(JSON.stringify({ event: "video_kf.cron_failed", message: String(error?.message ?? error) }));
+          return null;
+        });
+        const queue = await processVideoQueue(deps).catch((error) => {
+          console.log(JSON.stringify({ event: "video_kf.queue_failed", message: String(error?.message ?? error) }));
+          return null;
+        });
+        if ((jobs && (jobs.dispatched > 0 || Object.keys(jobs.synced ?? {}).length > 0)) || (queue && queue.check?.checked > 0)) {
+          console.log(JSON.stringify({ event: "video_kf.cron", jobs, queue }));
+        }
+        return;
+      }
       // 5 分ごと: おすすめ設定のないチェックポイントに自動で入れる
       if (controller?.cron === "*/5 * * * *") {
         // アプリの通知: 12:00 JST に朝のランキングに入った人へ（1 日 1 通）、日曜 19:00 JST に 1 週間の反応のまとめ（週 1 通）。

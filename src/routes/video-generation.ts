@@ -12,8 +12,11 @@ import {
   getVideoGenerationStatus,
   getVideoGenerationTask,
   listVideoGenerationTasks,
+  processVideoQueue,
   refundAllErroredVideoTasks,
 } from "../lib/video-generation"
+import { runKreatorflowVideoJobs } from "../lib/kreatorflow-video"
+import { taggerClassify } from "./lora-training"
 
 type AppContext = Context<{ Bindings: Env }>
 
@@ -43,7 +46,20 @@ const requireUserId = (value: unknown) => {
   return userId
 }
 
-const deps = async (c: AppContext) => ({ db: await getDb(c.env), genlog: await getGenlogDb(c.env), env: c.env, now: getNow() })
+const deps = async (c: AppContext) => ({
+  db: await getDb(c.env),
+  genlog: await getGenlogDb(c.env),
+  env: c.env,
+  now: getNow(),
+  classify: taggerClassify(c.env),
+  waitUntil: (p: Promise<unknown>) => {
+    try {
+      c.executionCtx.waitUntil(p)
+    } catch {
+      // テストなど executionCtx が無いとき
+    }
+  },
+})
 
 export const videoGenerationRoutes = new Hono<{ Bindings: Env }>()
 videoGenerationRoutes.use("*", requireInternalAuth)
@@ -76,6 +92,16 @@ videoGenerationRoutes.get(
       beforeId: Number.isFinite(before) && before > 0 ? before : null,
       offset: Number(c.req.query("offset")) || 0,
     })
+  }),
+)
+
+// 今すぐ画像の確認・外部 API への送信・生成中の確認を回す（ふだんは 1 分ごとの cron）
+videoGenerationRoutes.post(
+  "/dispatch",
+  handle(async (c) => {
+    const d = await deps(c)
+    const queue = await processVideoQueue(d)
+    return { queue, jobs: await runKreatorflowVideoJobs(d) }
   }),
 )
 
