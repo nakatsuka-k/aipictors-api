@@ -171,7 +171,7 @@ const deps = () => ({ db, genlog: d1.genlog, env, now, fetchImpl: fakeFetch, cla
 let out = await kf.runKreatorflowVideoJobs(deps())
 assert.equal(out.dispatched, 2)
 assert.equal(sent[0].model, "kreator-video-minimax-h3"); assert.equal(sent[0].resolution, "720p"); assert.equal(sent[0].duration, 5)
-assert.equal(sent[0].aspect_ratio, "16:9"); assert.equal(sent[0].generate_audio, true)
+assert.equal(sent[0].aspect_ratio, "16:9"); assert.equal(sent[0].generate_audio, false)
 assert.ok(sent[0].webhook_url.startsWith("https://backend.aipictors.com/webhooks/kreatorflow/"))
 assert.ok(!JSON.stringify(sent[0]).includes("kf_test_a"), "キーを本文に入れない")
 assert.equal((await task(freeTask)).status, "generating")

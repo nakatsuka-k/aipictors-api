@@ -99,7 +99,9 @@ const buildRequest = async (env, task, nanoid: string, key: string, fetchImpl = 
     duration: Number(task.duration_sec),
     resolution: VIDEO_RESOLUTION[task.quality] ?? "720p",
     aspect_ratio: task.aspect || "16:9",
-    generate_audio: true,
+    // 音はつけない: このモデルの音は日本語の指示文をそのまま読み上げたり、意味のない日本語を喋ったりして不自然だった（2026-12-04 実測。
+    // 「声を入れない」と指示しても喋る）。音をオフにしても料金は同じ
+    generate_audio: false,
     watermark: false,
     safety_identifier: await safetyIdentifier(String(task.user_id)),
     idempotency_key: `aipictors-video-${nanoid}`,
