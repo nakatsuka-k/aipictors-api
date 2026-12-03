@@ -53,7 +53,7 @@ assert.equal((await call("GET", "/internal/video-generation/status", undefined, 
 // 設定の表示
 const status = (await call("GET", "/internal/video-generation/status")).body.data
 assert.equal(status.enabled, true)
-assert.deepEqual(status.costs.find((c: any) => c.quality === "pro" && c.durationSec === 10), { quality: "pro", durationSec: 10, coins: 400 })
+assert.deepEqual(status.costs.find((c: any) => c.quality === "pro" && c.durationSec === 10), { quality: "pro", durationSec: 10, coins: 180 })
 assert.equal(status.limits.find((l: any) => l.plan === "LITE").perDay, 3)
 assert.equal(status.maxPending, 3)
 
@@ -89,13 +89,13 @@ assert.equal((await create("1", { mode: "i2v" })).body.code, "INVALID_IMAGE")
 assert.equal((await create("1", { mode: "i2v", startImageUrl: "data:image/png;base64,AAAA" })).body.code, "INVALID_IMAGE")
 assert.equal((await create("1", { mode: "i2v", startImageUrl: "http://127.0.0.1/x.png" })).body.code, "INVALID_IMAGE")
 
-// 作成: STANDARD の normal 5 秒 = 100 コイン。画像（i2v）は prompt が空でもよい
+// 作成: STANDARD の normal 5 秒 = 40 コイン。画像（i2v）は prompt が空でもよい
 const before = await balance("1")
 assert.equal(before, 0)
 r = await create("1", { mode: "i2v", startImageUrl: "https://images.aipictors.com/a.png", prompt: "" })
 assert.equal(r.status, 200, JSON.stringify(r.body))
-assert.equal(r.body.data.costCoins, 100)
-assert.equal(await balance("1"), 100)
+assert.equal(r.body.data.costCoins, 40)
+assert.equal(await balance("1"), 40)
 const first = r.body.data.nanoid
 let row = await d1.genlog.queryOne("SELECT * FROM video_generation_tasks WHERE nanoid = $1", [first])
 assert.equal(row.status, "wait"); assert.equal(row.coin_consumed, 1); assert.equal(row.mode, "i2v")
@@ -120,18 +120,18 @@ assert.equal(r.status, 429); assert.equal(r.body.code, "VIDEO_PENDING_LIMIT")
 await setStatus(t2, "generating")
 assert.equal((await call("POST", `/internal/video-generation/tasks/${t2}/cancel`, { userId: "1" })).status, 409)
 
-// error: 一覧を取ると 1 回だけコインが戻る（200 コイン分: 100 × 2 が error のとき）
+// error: 一覧を取ると 1 回だけコインが戻る（80 コイン分: 40 × 2 が error のとき）
 const mid = await balance("1")
 await setStatus(t3, "error"); await setStatus(t4, "error")
 let list = (await call("GET", "/internal/video-generation/tasks?userId=1&limit=10")).body.data
-assert.equal(await balance("1"), mid - 200)
+assert.equal(await balance("1"), mid - 80)
 await call("GET", "/internal/video-generation/tasks?userId=1")
-assert.equal(await balance("1"), mid - 200, "二重に戻さない")
+assert.equal(await balance("1"), mid - 80, "二重に戻さない")
 assert.ok(list.every((t: any) => t.progress === null && typeof t.createdAt === "number" && t.createdAt > 0))
 // cron の全体返却も同じ印で動く
 await d1.genlog.execute("UPDATE video_generation_tasks SET coin_consumed = 1 WHERE nanoid = $1", [t3])
 assert.equal((await call("POST", "/internal/video-generation/refund-errored")).body.data.refunded, 1)
-assert.equal(await balance("1"), mid - 300)
+assert.equal(await balance("1"), mid - 120)
 assert.equal((await call("POST", "/internal/video-generation/refund-errored")).body.data.refunded, 0)
 await d1.genlog.execute("UPDATE video_generation_tasks SET cost_coins = cost_coins WHERE nanoid = $1", [t3])
 
@@ -181,10 +181,10 @@ r = await create("4")
 assert.equal(r.status, 402); assert.equal(r.body.code, "VIDEO_COIN_SHORTAGE")
 assert.equal(Number((await d1.genlog.queryOne("SELECT COUNT(*) AS n FROM video_generation_tasks WHERE user_id = '4'")).n), 0)
 
-// スタンダード: 高画質 10 秒 = 400 コイン。プレミアムは 20 本
+// スタンダード: 高画質 10 秒 = 180 コイン。プレミアムは 20 本
 await premium("5", 5000); await addPlan("5", "PREMIUM")
 r = await create("5", { quality: "pro", durationSec: 10, width: 832, height: 480 })
-assert.equal(r.status, 200); assert.equal(r.body.data.costCoins, 400)
+assert.equal(r.status, 200); assert.equal(r.body.data.costCoins, 180)
 assert.equal((await call("GET", "/internal/video-generation/status?userId=5")).body.data.me.perDay, 20)
 
 // 返却の内訳: 有料（プレミアム）の分はプレミアムで戻る
