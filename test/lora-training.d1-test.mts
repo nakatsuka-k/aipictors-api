@@ -309,6 +309,7 @@ assert.ok((await um("GET", "/mine/104")).body.data.models.some((m: any) => m.id 
 assert.equal((await um("POST", `/${privModelId}/publish`, { userId: "105" })).status, 403)
 assert.equal((await um("PATCH", `/${privModelId}`, { userId: "104", isPrivate: true })).status, 200)
 assert.equal((await um("POST", `/${privModelId}/publish`, { userId: "104" })).body.data.isPrivate, false)
+assert.equal(Number((await db.queryOne("SELECT is_private AS p FROM lora_training_jobs WHERE id = $1", [jobP.id])).p), 0)
 assert.ok((await um("GET", "")).body.data.models.some((m: any) => m.id === privModelId))
 assert.equal((await um("GET", `/${privModelId}`)).status, 200)
 const back = await um("PATCH", `/${privModelId}`, { userId: "104", isPrivate: true })

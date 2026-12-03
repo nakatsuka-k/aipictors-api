@@ -17,6 +17,8 @@ export const publishUserModel = async (db: Db, id: string, userIdInput: unknown,
   const row = await requireRow(db, id, { userId })
   if (Number(row.is_private ?? 0) === 1) {
     await db.execute("UPDATE user_models SET is_private = 0, updated_at = $2 WHERE id = $1 AND is_private = 1", [row.id, now])
+    // 学習の依頼の画面の「非公開」の表示も合わせる
+    await db.execute("UPDATE lora_training_jobs SET is_private = 0 WHERE model_id = $1", [row.id])
   }
   return toUserModel((await requireRow(db, id, { userId })))
 }
