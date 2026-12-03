@@ -25,6 +25,7 @@ import { subscriptionRoutes } from "./routes/subscriptions"
 import { supportRoutes } from "./routes/support"
 import { translationRoutes } from "./routes/translations"
 import { userModelsRoutes } from "./routes/user-models"
+import { videoGenerationRoutes } from "./routes/video-generation"
 import { userModelPickupRoutes } from "./routes/user-model-pickups"
 import { userRoutes } from "./routes/users"
 import { webhookRoutes } from "./routes/webhooks"
@@ -42,6 +43,7 @@ app.route("/internal/work-original-judgments", workOriginalJudgmentRoutes);
 app.route("/internal/app-push", appPushRoutes);
 app.route("/api/coins", publicCoinsRoutes);
 app.route("/internal/image-generation", imageGenerationRoutes);
+app.route("/internal/video-generation", videoGenerationRoutes);
 app.route("/internal/generation-recipes", generationRecipeRoutes);
 app.route("/api/generation-recipes", publicGenerationRecipeRoutes);
 app.route("/internal/d1", d1ProxyRoutes);
