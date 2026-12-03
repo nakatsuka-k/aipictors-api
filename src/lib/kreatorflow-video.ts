@@ -2,7 +2,8 @@
 // 動画生成の実体: 外部の動画 API（KreatorFlow、https://kreatorflow.ai/openapi.json）に送り、できた mp4 を R2 に置く。
 // - 依頼（GENLOG の video_generation_tasks、engine = 'kreatorflow'）は作成時に wait で入る。
 // - 送る: 作成の直後・Webhook を受けたとき・1 分ごとの cron で dispatchKreatorflowVideos を呼ぶ。
-//   KreatorFlow は API キー 1 本につき同時 2 本まで（429 concurrency_limit）。キーを複数（カンマ区切り）にすると枠が増える。
+//   KreatorFlow は API キー 1 本につき同時 2 本まで（429 concurrency_limit）。規約で「キーを増やして上限を回避しない」とあるので
+//   キーは 1 本で使う（枠を増やすときは KreatorFlow に書面で頼み、別のキーを許可されたらカンマ区切りで足す）。
 // - 受け取る: Webhook（/webhooks/kreatorflow/:nanoid）か cron で GET /v1/jobs/:id を見て、completed なら mp4 を
 //   R2（GENERATIVE_FILES の videos/ 以下、https://generative-files.aipictors.com）に置いて done にする。
 //   failed / canceled / blocked は error にしてコインを返す（KreatorFlow 側も失敗分は請求しない）。blocked（内容の審査で拒否）は
