@@ -1,5 +1,6 @@
 // @ts-nocheck -- 他の lib と同じく Db の戻り値は緩く扱う
 // サイトで LoRA を学習する（有料プランの人だけ、1 回 500 コイン、失敗したら返す）。
+// 毎月（JST の暦月）の無料枠: ライト 1 回・スタンダード 2 回・プレミアム 2 回。枠があれば先に使い、コインは使わない（coin_cost = 0 の行）。
 // 依頼は lora_training_jobs に入り、1 日 4 回（JST 3/9/15/21 時）のまとめ学習で順に学習する。
 // Pod の作成・削除は aipictors-cron の cron-lora-training。Pod は /internal/lora-training/pod/* に使い捨ての合言葉で次の依頼を聞き、
 // 出来た LoRA を「みんなのモデル」のアップロード（lib/user-models/upload.ts）で本人のモデルとして登録する。
@@ -9,6 +10,8 @@ import { toHex } from "../auth"
 
 export const LORA_TRAINING_KINDS = ["CHARACTER", "OUTFIT", "STYLE"] as const
 export const LORA_TRAINING_COIN_COST = 500
+/** 毎月の無料枠（回）。失敗・却下・取り消しの分は枠に戻る */
+export const LORA_TRAINING_FREE_SLOTS_BY_PLAN: Record<string, number> = { FREE: 0, LITE: 1, STANDARD: 2, PREMIUM: 2 }
 export const LORA_TRAINING_USER_DAILY_LIMIT = 2
 export const LORA_TRAINING_SITE_DAILY_LIMIT = 40
 export const LORA_TRAINING_MIN_IMAGES = 15
@@ -41,6 +44,8 @@ export type LoraTrainingEnv = {
   LORA_TRAINING_USER_IDS?: string
   /** 運営のテスト用アカウント（カンマ区切りの userId）。有料プランでなくても申し込める */
   LORA_TRAINING_TEST_USER_IDS?: string
+  /** "1" で毎月の無料枠を止める（全員コインで払う） */
+  LORA_TRAINING_FREE_SLOTS_OFF?: string
 }
 
 const idList = (value: string | undefined) => (value ?? "").split(",").map((s) => s.trim()).filter(Boolean)
@@ -60,6 +65,18 @@ const JST = 9 * 3600
 
 /** JST の今日の 0 時（UNIX 秒） */
 export const jstDayStart = (now: number) => Math.floor((now + JST) / 86400) * 86400 - JST
+
+/** JST の今月 1 日の 0 時（UNIX 秒） */
+export const jstMonthStart = (now: number) => {
+  const d = new Date((now + JST) * 1000)
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000 - JST
+}
+
+const freeSlotsFor = (env: LoraTrainingEnv, planType: string) =>
+  env.LORA_TRAINING_FREE_SLOTS_OFF === "1" ? 0 : LORA_TRAINING_FREE_SLOTS_BY_PLAN[planType] ?? 0
+
+const freeUsedSql = `SELECT COUNT(*) AS n FROM lora_training_jobs
+   WHERE user_id = $1 AND created_at >= $2 AND coin_cost = 0 AND status IN ('CHECKING','QUEUED','TRAINING','DONE')`
 
 /** 次のまとめ学習の時刻（UNIX 秒）。ちょうどその時刻なら次の回 */
 export const nextLoraTrainingRunAt = (now: number) => {
@@ -180,9 +197,10 @@ export const getLoraTrainingInfo = async (deps: { db; env: LoraTrainingEnv; now:
   const { db, now, env } = deps
   const access = loraTrainingAccess(env, userId)
   const dayStart = jstDayStart(now)
-  const [planType, counts, jobs, queue, running] = await Promise.all([
+  const [planType, counts, freeUsed, jobs, queue, running] = await Promise.all([
     resolveCoinPlanType(db, userId, null, now),
     db.queryOne(countsSql, [userId, dayStart]),
+    db.queryOne(freeUsedSql, [userId, jstMonthStart(now)]),
     db.query("SELECT * FROM lora_training_jobs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20", [userId]),
     db.query("SELECT id, user_id FROM lora_training_jobs WHERE status IN ('QUEUED','CHECKING') ORDER BY created_at, id LIMIT 500"),
     db.queryOne("SELECT id FROM lora_training_batches WHERE status IN ('STARTING','RUNNING') LIMIT 1"),
@@ -194,6 +212,9 @@ export const getLoraTrainingInfo = async (deps: { db; env: LoraTrainingEnv; now:
     planType,
     eligible: isEligible(env, userId, planType),
     coinCost: LORA_TRAINING_COIN_COST,
+    freeSlotsPerMonth: freeSlotsFor(env, planType),
+    freeSlotsUsed: Number(freeUsed?.n ?? 0),
+    freeSlotsLeft: Math.max(0, freeSlotsFor(env, planType) - Number(freeUsed?.n ?? 0)),
     minImages: LORA_TRAINING_MIN_IMAGES,
     maxImages: LORA_TRAINING_MAX_IMAGES,
     userDailyLimit: LORA_TRAINING_USER_DAILY_LIMIT,
@@ -252,7 +273,15 @@ export const createLoraTrainingJob = async (deps: { db; env: LoraTrainingEnv; no
   if (Number(counts?.site_today ?? 0) >= LORA_TRAINING_SITE_DAILY_LIMIT) {
     throw new LoraTrainingError(429, "SITE_DAILY_LIMIT", "今日の受付は上限に達しました。明日またお試しください")
   }
-  const paid = await consumeCoins({ db, userId, amount: LORA_TRAINING_COIN_COST, reason: "LoRA学習", source: "lora_training" })
+  // 今月の無料枠が残っていれば先に使う（コインは使わない）
+  const monthStart = jstMonthStart(now)
+  const freeSlots = freeSlotsFor(env, planType)
+  const freeUsed = Number((await db.queryOne(freeUsedSql, [userId, monthStart]))?.n ?? 0)
+  const useFree = freeUsed < freeSlots
+  const coinCost = useFree ? 0 : LORA_TRAINING_COIN_COST
+  const paid = useFree
+    ? { ok: true, freeSpent: 0, premiumSpent: 0 }
+    : await consumeCoins({ db, userId, amount: LORA_TRAINING_COIN_COST, reason: "LoRA学習", source: "lora_training" })
   if (!paid.ok) {
     throw new LoraTrainingError(409, "INSUFFICIENT_COINS", `コインが足りません（${LORA_TRAINING_COIN_COST} コイン必要です）`)
   }
@@ -264,13 +293,19 @@ export const createLoraTrainingJob = async (deps: { db; env: LoraTrainingEnv; no
      SELECT $1, $2, 'CHECKING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $13, $17
       WHERE (SELECT COUNT(*) FROM lora_training_jobs WHERE user_id = $2 AND created_at >= $14 AND status IN ('CHECKING','QUEUED','TRAINING','DONE')) < $15
         AND (SELECT COUNT(*) FROM lora_training_jobs WHERE created_at >= $14 AND status IN ('CHECKING','QUEUED','TRAINING','DONE')) < $16
+        AND ($10 > 0 OR (SELECT COUNT(*) FROM lora_training_jobs WHERE user_id = $2 AND created_at >= $18 AND coin_cost = 0
+                           AND status IN ('CHECKING','QUEUED','TRAINING','DONE')) < $19)
      RETURNING id`,
     [
       id, userId, fields.kind, fields.modelName, fields.triggerWord, fields.description, JSON.stringify(fields.imageUrls),
-      fields.imageUrls.length, LORA_TRAINING_BASE_MODEL, LORA_TRAINING_COIN_COST, Number(paid.freeSpent ?? 0), Number(paid.premiumSpent ?? 0),
-      now, dayStart, LORA_TRAINING_USER_DAILY_LIMIT, LORA_TRAINING_SITE_DAILY_LIMIT, fields.isPrivate ? 1 : 0,
+      fields.imageUrls.length, LORA_TRAINING_BASE_MODEL, coinCost, Number(paid.freeSpent ?? 0), Number(paid.premiumSpent ?? 0),
+      now, dayStart, LORA_TRAINING_USER_DAILY_LIMIT, LORA_TRAINING_SITE_DAILY_LIMIT, fields.isPrivate ? 1 : 0, monthStart, freeSlots,
     ],
   )
+  if (inserted.length === 0 && useFree) {
+    // 同時に申し込まれて無料枠か上限を超えた（コインは使っていない）
+    throw new LoraTrainingError(429, "DAILY_LIMIT", "受付が重なりました。少し待ってからもう一度お試しください")
+  }
   if (inserted.length === 0) {
     // 先にコインを使ったので返す（行が無いので直接）
     await grantCoins({ db, userId, freeCoins: 0, premiumCoins: Number(paid.premiumSpent ?? 0), kind: "GRANT", reason: "LoRA学習の返却（受付の上限）", source: "lora_training_refund", now })

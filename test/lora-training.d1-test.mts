@@ -73,6 +73,8 @@ const bucket = new MockBucket()
 const env: Record<string, unknown> = {
   DB: d1.DB, GENLOG: d1.GENLOG, USER_MODELS: bucket, INTERNAL_API_TOKEN: "internal",
   LORA_TRAINING_ENABLED: "1", LORA_TRAINING_USER_IDS: "", IMAGE_TAGGER, SYSTEM_ACTIVITY,
+  // コインの流れを見るため、毎月の無料枠は最後の節まで止めておく
+  LORA_TRAINING_FREE_SLOTS_OFF: "1",
 }
 const ctx = { waitUntil: (p: Promise<unknown>) => p, passThroughOnException: () => {} }
 const call = async (method: string, path: string, body?: unknown, auth: string | null = "internal", raw?: Uint8Array) => {
@@ -316,6 +318,46 @@ const back = await um("PATCH", `/${privModelId}`, { userId: "104", isPrivate: tr
 assert.equal(back.status, 409)
 assert.equal(back.body.code, "ALREADY_PUBLIC")
 assert.equal(Number((await db.queryOne("SELECT is_private AS p FROM user_models WHERE id = $1", [privModelId])).p), 0)
+
+// ---- 毎月の無料枠（ライト 1 回・スタンダード 2 回） ----
+env.LORA_TRAINING_FREE_SLOTS_OFF = ""
+assert.equal(lt.jstMonthStart(jst("2026-12-03T10:00:00")), jst("2026-12-01T00:00:00"))
+assert.equal(lt.jstMonthStart(jst("2026-12-01T00:30:00")), jst("2026-12-01T00:00:00"))
+assert.equal(lt.jstMonthStart(jst("2026-11-30T23:59:59")), jst("2026-11-01T00:00:00"))
+const addPlan = (u: string, type: string) =>
+  db.execute(
+    `INSERT INTO subscriptions(nanoid, user_id, type, status, is_disabled, created_at, current_period_start, current_period_end, stripe_subscription_id)
+     VALUES ($1, $2, $3, 'paid', 0, $4, $4, $5, $1)`,
+    [`sub_${u}`, u, type, now - 86400, now + 30 * 86400],
+  )
+const coinCost = async (jobId: string) => Number((await db.queryOne("SELECT coin_cost AS c FROM lora_training_jobs WHERE id = $1", [jobId])).c)
+// ライト: 1 回目は無料、2 回目は 500 コイン
+await addPlan("201", "LITE"); await premium("201", 600)
+assert.equal((await call("GET", "/internal/lora-training/info/201")).body.data.freeSlotsLeft, 1)
+const lite1 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "201" }))).body.data
+assert.equal(lite1.coinCost, 0)
+assert.equal(await spent(lite1.id), 0)
+const liteInfo = (await call("GET", "/internal/lora-training/info/201")).body.data
+assert.equal(liteInfo.freeSlotsPerMonth, 1)
+assert.equal(liteInfo.freeSlotsLeft, 0)
+// 無料枠の依頼を取り消すと枠が戻る（コインの返却はない）
+await call("POST", `/internal/lora-training/jobs/${lite1.id}/cancel`, { userId: "201" })
+assert.equal(await refunded("201"), 0)
+assert.equal((await call("GET", "/internal/lora-training/info/201")).body.data.freeSlotsLeft, 1)
+const lite2 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "201" }))).body.data
+assert.equal(await coinCost(lite2.id), 0)
+const lite3 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "201" }))).body.data
+assert.equal(await coinCost(lite3.id), 500)
+assert.equal(await spent(lite3.id), 500)
+// スタンダード: 2 回まで無料
+await addPlan("202", "STANDARD")
+const std1 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "202" }))).body.data
+const std2 = (await call("POST", "/internal/lora-training/jobs", input({ userId: "202" }))).body.data
+assert.equal(await coinCost(std1.id), 0)
+assert.equal(await coinCost(std2.id), 0)
+assert.equal((await call("GET", "/internal/lora-training/info/202")).body.data.freeSlotsLeft, 0)
+// 無料プランは枠なし
+assert.equal((await call("GET", "/internal/lora-training/info/203")).body.data.freeSlotsPerMonth, 0)
 
 console.log("lora-training ok")
 await d1.dispose()
