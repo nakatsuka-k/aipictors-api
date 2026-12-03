@@ -137,8 +137,19 @@ assert.equal((await call("GET", "/internal/video-generation/status?userId=2")).b
 const jobs: Record<string, { status: string; errorCode?: string; finalTokenCost?: number }> = {}
 const sent: any[] = []
 let concurrencyFull = false
+const uploads: any[] = []
 const fakeFetch = async (url: string, init: RequestInit = {}) => {
   const u = new URL(url)
+  if (u.hostname === "generative-files.aipictors.com") return new Response(new Uint8Array(500), { status: 200, headers: { "content-type": "image/png" } })
+  if (u.hostname === "tos.example") return new Response("", { status: 200 })
+  if (u.pathname === "/v1/uploads" && init.method === "POST") {
+    uploads.push(JSON.parse(String(init.body)))
+    return new Response(JSON.stringify({ success: true, data: { upload_id: `up_${uploads.length}`, direct_upload_url: "https://tos.example/put", direct_upload_headers: { "content-type": "image/png" } } }), { status: 200 })
+  }
+  if (u.pathname === "/v1/uploads/complete") {
+    const b = JSON.parse(String(init.body))
+    return new Response(JSON.stringify({ success: true, data: { upload_id: b.upload_id, status: "ready" } }), { status: 200 })
+  }
   if (u.pathname === "/v1/videos" && init.method === "POST") {
     if (concurrencyFull) return new Response(JSON.stringify({ success: false, code: "concurrency_limit", error: "full" }), { status: 429 })
     const body = JSON.parse(String(init.body))
@@ -235,7 +246,9 @@ const beforeImg = await net("6")
 await vg.processVideoQueue({ ...deps(), classify })
 assert.equal((await task(imgOk)).moderation, "ok")
 assert.equal((await task(imgOk)).status, "generating")
-assert.equal(sent.at(-1).first_frame_url, "https://generative-files.aipictors.com/ok.png")
+assert.equal(sent.at(-1).first_frame_upload_id, `up_${uploads.length}`)
+assert.equal(uploads.at(-1).upload_type, "IMAGE"); assert.equal(uploads.at(-1).file_size, 500)
+assert.equal(sent.at(-1).first_frame_url, undefined)
 assert.equal(sent.at(-1).prompt.length > 0, true, "プロンプトが空でも既定の指示を送る")
 row = await task(imgNg)
 assert.equal(row.status, "error"); assert.match(row.moderation, /^rejected:/); assert.match(row.error, /全年齢/)

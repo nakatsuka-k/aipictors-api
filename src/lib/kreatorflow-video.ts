@@ -70,7 +70,28 @@ export const friendlyError = (code: string | null | undefined, status: string | 
 const isBlocked = (job) =>
   job?.status === "blocked" || ["generation_rejected", "image_rejected", "reference_rejected"].includes(job?.errorCode)
 
-const buildRequest = async (env, task, nanoid: string) => {
+/** 画像を KreatorFlow に上げて upload_id を返す（MiniMax H3 は first_frame_url を受けず、upload_id だけ受ける） */
+const uploadFirstFrame = async (key: string, imageUrl: string, fetchImpl = fetch) => {
+  const img = await fetchImpl(imageUrl, { signal: AbortSignal.timeout(30_000) })
+  if (!img.ok) throw new Error(`image ${img.status}`)
+  const bytes = await img.arrayBuffer()
+  const mime = (img.headers.get("content-type") ?? "image/png").split(";")[0].trim() || "image/png"
+  const ext = mime.includes("jpeg") ? "jpg" : mime.includes("webp") ? "webp" : "png"
+  const created = await kfFetch(key, "/v1/uploads", {
+    method: "POST",
+    body: JSON.stringify({ file_name: `first-frame.${ext}`, mime_type: mime, file_size: bytes.byteLength, upload_type: "IMAGE" }),
+  }, fetchImpl)
+  const up = created.body?.data ?? created.body
+  if (!created.ok || !up?.upload_id || !up?.direct_upload_url) throw new Error(`upload ${created.status} ${created.body?.code ?? ""}`)
+  const put = await fetchImpl(up.direct_upload_url, { method: "PUT", headers: up.direct_upload_headers ?? { "content-type": mime }, body: bytes, signal: AbortSignal.timeout(60_000) })
+  if (!put.ok) throw new Error(`upload put ${put.status}`)
+  const done = await kfFetch(key, "/v1/uploads/complete", { method: "POST", body: JSON.stringify({ upload_id: up.upload_id }) }, fetchImpl)
+  const ready = done.body?.data ?? done.body
+  if (!done.ok || ready?.status !== "ready") throw new Error(`upload complete ${done.status} ${done.body?.code ?? ""}`)
+  return ready.upload_id ?? up.upload_id
+}
+
+const buildRequest = async (env, task, nanoid: string, key: string, fetchImpl = fetch) => {
   const body: Record<string, unknown> = {
     model: KREATORFLOW_MODEL,
     prompt: task.prompt || "Animate this illustration with natural, lively motion. Keep the original 2D illustration style, colors and character design.",
@@ -82,7 +103,7 @@ const buildRequest = async (env, task, nanoid: string) => {
     safety_identifier: await safetyIdentifier(String(task.user_id)),
     idempotency_key: `aipictors-video-${nanoid}`,
   }
-  if (task.mode === "i2v" && task.start_image_url) body.first_frame_url = task.start_image_url
+  if (task.mode === "i2v" && task.start_image_url) body.first_frame_upload_id = await uploadFirstFrame(key, task.start_image_url, fetchImpl)
   if (task.seed !== null && task.seed !== undefined) body.seed = Number(task.seed)
   const token = await webhookToken(env, nanoid)
   if (token) body.webhook_url = `${env.PUBLIC_API_BASE_URL ?? "https://backend.aipictors.com"}/webhooks/kreatorflow/${nanoid}?t=${token}`
@@ -114,7 +135,17 @@ export const dispatchKreatorflowVideos = async (deps: { db; genlog; env; now: nu
         [toUtcText(now), k],
       )
       if (!task) return { dispatched }
-      const res = await kfFetch(keys[k], "/v1/videos", { method: "POST", body: JSON.stringify(await buildRequest(env, task, task.nanoid)), headers: { "idempotency-key": `aipictors-video-${task.nanoid}` } }, deps.fetchImpl)
+      let request
+      try {
+        request = await buildRequest(env, task, task.nanoid, keys[k], deps.fetchImpl)
+      } catch (e) {
+        // 画像を上げられなかった: 3 回までは wait に戻してやり直す
+        log("upload_failed", { nanoid: task.nanoid, error: String(e).slice(0, 200), attempts: Number(task.attempts) })
+        if (Number(task.attempts) >= 3) await finishError(deps, task, "画像を読み込めませんでした（コインは返却しました）", "upload_failed")
+        else await genlog.execute(`UPDATE video_generation_tasks SET status = 'wait', started_at = NULL WHERE id = $1 AND status = 'generating'`, [task.id])
+        break
+      }
+      const res = await kfFetch(keys[k], "/v1/videos", { method: "POST", body: JSON.stringify(request), headers: { "idempotency-key": `aipictors-video-${task.nanoid}` } }, deps.fetchImpl)
       const job = res.body?.data?.job
       if (res.ok && job?.id) {
         await genlog.execute(`UPDATE video_generation_tasks SET provider_job_id = $2 WHERE id = $1`, [task.id, job.id])
