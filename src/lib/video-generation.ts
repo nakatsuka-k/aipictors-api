@@ -1,16 +1,19 @@
 // @ts-nocheck -- 他の lib と同じく Db の戻り値は緩く扱う
-// 動画生成（設定は video-generation-config.ts、外部 API とのやり取りは kreatorflow-video.ts、内容の確認は video-safety.ts）。
-// 依頼は GENLOG の video_generation_tasks に engine = 'kreatorflow' で入り、kreatorflow-video.ts が外部 API に送る。
+// 動画生成（設定は video-generation-config.ts、外部 API とのやり取りは grok-video.ts、内容の確認は video-safety.ts）。
+// 依頼は GENLOG の video_generation_tasks に engine = 'grok' で入り、grok-video.ts が外部 API に送る。
+// （12/4 の一時期は engine = 'kreatorflow'。残っている依頼は kreatorflow-video.ts が最後まで片付ける）
 // （以前の自前 GPU 版 engine = 'wan' は aipictors-cron の video-lane が作っていた。ワーカーの VIDEO_GENERATION_ENABLED は 0 のまま）
 // 払いはプレミアムコインだけ（日次のフリーコインは使わない）。プランごとの毎月の無料枠（標準・5 秒）があれば先に使う。
 // コイン（DB）と依頼（GENLOG）は別の D1。作成時に先にコインを引き、依頼が入らなければ返す。error / canceled の依頼は 1 回だけ返す。
 import { consumeCoins, grantCoins } from "./coins"
 import { resolveCoinPlanType } from "./daily-coins"
+import { dispatchGrokVideos } from "./grok-video"
 import { dispatchKreatorflowVideos } from "./kreatorflow-video"
 import {
   VIDEO_BLOCK_STRIKES,
   VIDEO_COINS_PER_SEC,
   VIDEO_DURATIONS,
+  VIDEO_ENGINE,
   VIDEO_FREE_SLOT,
   VIDEO_MAX_PENDING,
   VIDEO_MAX_PROMPT_LENGTH,
@@ -177,7 +180,7 @@ export const jstMonthStart = (now: number) => {
 
 /** 待っている本数（画面の「順番待ち」） */
 const countQueue = async (genlog) =>
-  Number((await genlog.queryOne(`SELECT COUNT(*) AS n FROM video_generation_tasks WHERE status = 'wait' AND engine = 'kreatorflow'`))?.n ?? 0)
+  Number((await genlog.queryOne(`SELECT COUNT(*) AS n FROM video_generation_tasks WHERE status = 'wait' AND engine IN ('grok','kreatorflow')`))?.n ?? 0)
 
 /** 今月（JST）に無料枠で作った本数。失敗・取り消しは数えない */
 const countFreeThisMonth = async (genlog, userId: string, now: number) =>
@@ -318,7 +321,7 @@ export const createVideoGenerationTask = async (
     inserted = await genlog.query(
       `INSERT INTO video_generation_tasks(nanoid, user_id, mode, quality, duration_sec, width, height, prompt, negative_prompt, seed,
          start_image_url, status, cost_coins, coin_consumed, free_spent, premium_spent, engine, aspect, free_slot, moderation)
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'wait', $12, $13, $14, $15, 'kreatorflow', $18, $19, $20
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'wait', $12, $13, $14, $15, $24, $18, $19, $20
         WHERE (SELECT COUNT(*) FROM video_generation_tasks WHERE user_id = $2 AND created_at >= $16 AND status NOT IN ('error','canceled')) < $17
           AND (SELECT COUNT(*) FROM video_generation_tasks WHERE user_id = $2 AND status IN ('wait','generating')) < $21
           AND ($19 = 0 OR (SELECT COUNT(*) FROM video_generation_tasks WHERE user_id = $2 AND created_at >= $22 AND free_slot = 1 AND status NOT IN ('error','canceled')) < $23)
@@ -326,7 +329,7 @@ export const createVideoGenerationTask = async (
       [
         nanoid, userId, fields.mode, fields.quality, fields.durationSec, fields.width, fields.height, fields.prompt, fields.negativePrompt,
         fields.seed, fields.startImageUrl, cost, cost > 0 ? 1 : 0, Number(paid.freeSpent ?? 0), Number(paid.premiumSpent ?? 0), dayStartText, limit.perDay,
-        fields.aspect, useFree ? 1 : 0, moderation, VIDEO_MAX_PENDING, monthStartText, limit.freePerMonth,
+        fields.aspect, useFree ? 1 : 0, moderation, VIDEO_MAX_PENDING, monthStartText, limit.freePerMonth, VIDEO_ENGINE,
       ],
     )
   } catch (e) {
@@ -352,7 +355,7 @@ export const createVideoGenerationTask = async (
 export const checkPendingVideoImages = async (deps: { db; genlog; now: number; classify? }) => {
   const rows = await deps.genlog.query(
     `SELECT id, nanoid, start_image_url FROM video_generation_tasks
-      WHERE status = 'wait' AND engine = 'kreatorflow' AND moderation IS NULL AND is_deleted = 0 ORDER BY id LIMIT 10`,
+      WHERE status = 'wait' AND engine IN ('grok','kreatorflow') AND moderation IS NULL AND is_deleted = 0 ORDER BY id LIMIT 10`,
   )
   if (rows.length === 0) return { checked: 0 }
   if (!deps.classify) return { checked: 0, reason: "no_classifier" }
@@ -393,8 +396,9 @@ export const checkPendingVideoImages = async (deps: { db; genlog; now: number; c
 /** 画像の確認 → 外部 API への送信（作成の直後と 1 分ごとの cron） */
 export const processVideoQueue = async (deps: { db; genlog; env; now: number; classify? }) => {
   const check = await checkPendingVideoImages(deps)
-  const dispatch = await dispatchKreatorflowVideos(deps)
-  return { check, dispatch }
+  const dispatch = await dispatchGrokVideos(deps)
+  const legacy = await dispatchKreatorflowVideos(deps)
+  return { check, dispatch, legacy }
 }
 
 export const listVideoGenerationTasks = async (

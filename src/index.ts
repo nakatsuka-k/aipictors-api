@@ -18,6 +18,7 @@ import { checkPendingLoraTrainingJobs } from "./lib/lora-training"
 import { taggerClassify } from "./routes/lora-training"
 import { processVideoQueue } from "./lib/video-generation"
 import { runKreatorflowVideoJobs } from "./lib/kreatorflow-video"
+import { runGrokVideoJobs } from "./lib/grok-video"
 import { pickupDepsFromEnv } from "./routes/user-model-pickups"
 import { runUserEventDigest } from "./lib/user-event-digest"
 import { runCreatorPayoutJob } from "./lib/creator-payouts"
@@ -29,19 +30,25 @@ const scheduled = async (controller, env, ctx) => {
   ctx.waitUntil(
     (async () => {
       const db = await getDb(env);
-      // 1 分ごと: 動画生成（画像の確認 → 外部 API への送信、生成中の確認と mp4 の保存）。何もなければ GENLOG を 2〜3 回読むだけ
+      // 1 分ごと: 動画生成（画像の確認 → 外部 API への送信、生成中の確認と mp4 の保存）。xAI はふつう 30〜60 秒で終わるので、
+      // 1 回の cron の中で 15 秒おきに 4 回回す。何もなければ GENLOG を数回読むだけ
       if (controller?.cron === "* * * * *") {
-        const deps = { db, genlog: await getGenlogDb(env), env, now: getNow(), classify: taggerClassify(env) };
-        const jobs = await runKreatorflowVideoJobs(deps).catch((error) => {
-          console.log(JSON.stringify({ event: "video_kf.cron_failed", message: String(error?.message ?? error) }));
-          return null;
-        });
-        const queue = await processVideoQueue(deps).catch((error) => {
-          console.log(JSON.stringify({ event: "video_kf.queue_failed", message: String(error?.message ?? error) }));
-          return null;
-        });
-        if ((jobs && (jobs.dispatched > 0 || Object.keys(jobs.synced ?? {}).length > 0)) || (queue && queue.check?.checked > 0)) {
-          console.log(JSON.stringify({ event: "video_kf.cron", jobs, queue }));
+        const genlog = await getGenlogDb(env);
+        for (let round = 0; round < 4; round++) {
+          if (round > 0) await new Promise((resolve) => setTimeout(resolve, 15_000));
+          const deps = { db, genlog, env, now: getNow(), classify: taggerClassify(env) };
+          const queue = await processVideoQueue(deps).catch((error) => {
+            console.log(JSON.stringify({ event: "video.queue_failed", message: String(error?.message ?? error) }));
+            return null;
+          });
+          const grok = await runGrokVideoJobs(deps).catch((error) => {
+            console.log(JSON.stringify({ event: "video_grok.cron_failed", message: String(error?.message ?? error) }));
+            return null;
+          });
+          const legacy = round === 0 ? await runKreatorflowVideoJobs(deps).catch(() => null) : null;
+          if ((grok && (grok.dispatched > 0 || Object.keys(grok.synced ?? {}).length > 0)) || (queue && queue.check?.checked > 0)) {
+            console.log(JSON.stringify({ event: "video.cron", round, grok, queue, legacy }));
+          }
         }
         return;
       }
