@@ -38,7 +38,7 @@ export const jstDayStart = (now: number) => Math.floor((now + JST) / 86400) * 86
 /** D1 の created_at（UTC の文字列）と比べる形 */
 export const toUtcText = (unix: number) => new Date(unix * 1000).toISOString().replace("T", " ").replace("Z", "")
 // D1 の文字列（"YYYY-MM-DD HH:MM:SS.fff" の UTC）か、クライアントが変換した Date / ISO 文字列のどちらでも読む
-const fromUtcText = (value: unknown) => {
+export const fromUtcText = (value: unknown) => {
   if (!value) return null
   const text = value instanceof Date ? value.toISOString() : String(value)
   const ms = Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(text) ? text.replace(" ", "T") : `${text.replace(" ", "T")}Z`)

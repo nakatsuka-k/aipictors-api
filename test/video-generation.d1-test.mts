@@ -192,7 +192,7 @@ const wh = await kf.handleKreatorflowWebhook({ ...deps() }, freeTask, token)
 assert.equal(wh.result, "done")
 let row = await task(freeTask)
 assert.equal(row.status, "done")
-assert.ok(row.result_url.startsWith("https://generative-files.aipictors.com/videos/"))
+assert.match(row.result_url, /^https:\/\/generative-files\.aipictors\.com\/videos\/\d{4}\/\d{2}\/[a-z0-9]+\.mp4$/)
 assert.equal(r2[row.result_url.replace("https://generative-files.aipictors.com/", "")].type, "video/mp4")
 assert.equal(Number(row.provider_cost), 3.9)
 assert.equal((await d1.genlog.queryOne("SELECT status FROM video_generation_tasks WHERE id = $1", [proRow.id])).status, "generating", "空いた枠で次を送る")
@@ -221,6 +221,22 @@ me = (await call("GET", "/internal/video-generation/status?userId=1")).body.data
 assert.equal(me.canUse, false); assert.ok(me.suspendedUntil > now)
 assert.equal((await create("1")).body.code, "VIDEO_SUSPENDED")
 await d1.genlog.execute("DELETE FROM video_generation_strikes WHERE user_id = '1'")
+
+// 生成中のまま 30 分を過ぎたら打ち切って返す
+const staleTask = (await create("2", { useFreeSlot: false })).body.data.nanoid
+await d1.genlog.execute("UPDATE video_generation_tasks SET status = 'generating', provider_job_id = 'job_stale', provider_key_index = 0, started_at = $2 WHERE nanoid = $1", [staleTask, vg.toUtcText(now - 31 * 60)])
+jobs.job_stale = { status: "processing" }
+await kf.syncKreatorflowTask(deps(), await task(staleTask))
+assert.equal((await task(staleTask)).status, "error")
+// 送る途中で落ちた（job id なし）は 5 分で wait に戻す
+const lostTask = (await create("2", { useFreeSlot: false })).body.data.nanoid
+await d1.genlog.execute("UPDATE video_generation_tasks SET status = 'generating', provider_key_index = 0, started_at = $2 WHERE nanoid = $1", [lostTask, vg.toUtcText(now - 6 * 60)])
+await d1.genlog.execute("UPDATE video_generation_tasks SET status = 'done' WHERE status = 'wait'")
+concurrencyFull = true
+await kf.runKreatorflowVideoJobs(deps())
+assert.equal((await task(lostTask)).status, "wait")
+concurrencyFull = false
+await setStatus(lostTask, "canceled")
 
 // 枠がいっぱい（429）なら wait に戻す
 concurrencyFull = true

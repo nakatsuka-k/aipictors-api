@@ -8,7 +8,7 @@
 //   failed / canceled / blocked は error にしてコインを返す（KreatorFlow 側も失敗分は請求しない）。blocked（内容の審査で拒否）は
 //   video_generation_strikes に記録し、続く人は一定期間作れなくする（video-generation.ts）。
 // キーの値はログに出さない。
-import { refundVideoGenerationTask, toUtcText } from "./video-generation"
+import { fromUtcText, refundVideoGenerationTask, toUtcText } from "./video-generation"
 import { VIDEO_RESOLUTION } from "./video-generation-config"
 
 export const KREATORFLOW_BASE = "https://kreatorflow.ai"
@@ -187,14 +187,14 @@ const recordStrike = async (genlog, task, code: string | null, now: number) => {
 }
 
 /** mp4 を R2 に置いて公開 URL を返す */
-const storeVideo = async (env, key: string, task, fetchImpl = fetch) => {
+const storeVideo = async (env, key: string, task, now: number, fetchImpl = fetch) => {
   const res = await fetchImpl(`${KREATORFLOW_BASE}/v1/jobs/${encodeURIComponent(task.provider_job_id)}/output`, {
     headers: { authorization: `Bearer ${key}`, "user-agent": "aipictors-api/1" },
     signal: AbortSignal.timeout(120_000),
   })
   if (!res.ok || !res.body) throw new Error(`output ${res.status}`)
-  const created = new Date(`${String(task.created_at).replace(" ", "T")}Z`)
-  const ym = Number.isNaN(created.getTime()) ? "unknown" : created.toISOString().slice(0, 7).replace("-", "/")
+  // 置き場は保存した月（created_at は D1 の取り方で文字列にも Date にもなるので使わない）
+  const ym = new Date(now * 1000).toISOString().slice(0, 7).replace("-", "/")
   const objectKey = `videos/${ym}/${task.nanoid}.mp4`
   // R2 の put は長さが分かるストリームが要るので、いったん読み切る（5〜15 秒の mp4 で数 MB〜20MB ほど）
   const bytes = await res.arrayBuffer()
@@ -215,7 +215,7 @@ export const syncKreatorflowTask = async (deps: { db; genlog; env; now: number; 
   }
   if (job.status === "completed") {
     try {
-      const stored = await storeVideo(deps.env, key, task, deps.fetchImpl)
+      const stored = await storeVideo(deps.env, key, task, deps.now, deps.fetchImpl)
       const updated = await deps.genlog.queryOne(
         `UPDATE video_generation_tasks
             SET status = 'done', result_url = $2, thumb_url = COALESCE(thumb_url, start_image_url), provider_cost = $3, finished_at = $4
@@ -236,8 +236,8 @@ export const syncKreatorflowTask = async (deps: { db; genlog; env; now: number; 
     return job.status
   }
   // まだ作っている。長すぎるものは打ち切る
-  const started = Date.parse(`${String(task.started_at ?? task.created_at).replace(" ", "T")}Z`) / 1000
-  if (Number.isFinite(started) && deps.now - started > STALE_GENERATING_SEC) {
+  const started = fromUtcText(task.started_at ?? task.created_at)
+  if (started !== null && deps.now - started > STALE_GENERATING_SEC) {
     log("stale", { nanoid: task.nanoid, status: job.status })
     await finishError(deps, task, friendlyError("generation_timeout", null), "stale")
     return "stale"
@@ -254,8 +254,8 @@ export const runKreatorflowVideoJobs = async (deps: { db; genlog; env; now: numb
   for (const task of generating) {
     if (!task.provider_job_id) {
       // 送る途中で落ちた（job id が無い）: 5 分たっていれば wait に戻す
-      const started = Date.parse(`${String(task.started_at ?? task.created_at).replace(" ", "T")}Z`) / 1000
-      if (Number.isFinite(started) && deps.now - started > 300) {
+      const started = fromUtcText(task.started_at ?? task.created_at)
+      if (started !== null && deps.now - started > 300) {
         await deps.genlog.execute(`UPDATE video_generation_tasks SET status = 'wait', started_at = NULL WHERE id = $1 AND status = 'generating' AND provider_job_id IS NULL`, [task.id])
       }
       continue
