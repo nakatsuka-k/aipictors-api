@@ -102,7 +102,36 @@ export const validateSafetensorsHeader = (
   if (isMoss && options.baseModel && options.baseModel !== "MOSS" && options.baseModel !== "OTHER") {
     throw new UserModelError(400, "BASE_MODEL_MISMATCH", "MOSS Image のモデルのようです。ベースモデルに「MOSS Image」を選んでください")
   }
+  if (kind === "CHECKPOINT" && !isMoss) {
+    const missing = missingCheckpointParts(keys, options.baseModel)
+    if (missing.length > 0) {
+      throw new UserModelError(
+        400,
+        "CHECKPOINT_MISSING_PARTS",
+        `このファイルには ${missing.join("・")} が入っていないため、生成に使えません。CLIP・VAE 込みのチェックポイントを登録してください（拡散モデルだけのファイルは使えません）`,
+      )
+    }
+  }
   return { tensorCount: keys.length, isMoss }
+}
+
+// SD1.5 / SDXL 系のチェックポイントに必要な部品。拡散モデルだけが正しい形の系統（MOSS・Flux・その他）は見ない
+const TEXT_ENCODER_PREFIX: Record<string, string> = {
+  "SD1.5": "cond_stage_model.",
+  SDXL: "conditioner.",
+  PONY: "conditioner.",
+  ILLUSTRIOUS: "conditioner.",
+  NOOBAI: "conditioner.",
+}
+
+/** SD1.5 / SDXL 系で足りない部品の名前（CLIP・VAE）。対象外の系統は空 */
+export const missingCheckpointParts = (keys: string[], baseModel: string | null | undefined) => {
+  const textEncoderPrefix = baseModel ? TEXT_ENCODER_PREFIX[baseModel] : undefined
+  if (!textEncoderPrefix) return []
+  const missing: string[] = []
+  if (!keys.some((key) => key.startsWith(textEncoderPrefix))) missing.push("CLIP（文章を読み取る部品）")
+  if (!keys.some((key) => key.startsWith("first_stage_model."))) missing.push("VAE")
+  return missing
 }
 
 // 流れてくるバイト列をそのまま通しながら safetensors のヘッダーを検証する TransformStream。

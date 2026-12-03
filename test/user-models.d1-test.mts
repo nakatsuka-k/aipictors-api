@@ -371,7 +371,7 @@ await t("24 時間放置されたアップロードは次のアップロード�
 
 await t("一覧: READY のみ、kind / q / ratings / tag / 人気順・新着順", async () => {
   await addSub("a8", "PREMIUM")
-  const ckpt = makeSafetensors(4000, ["model.diffusion_model.out.weight"], 5)
+  const ckpt = makeSafetensors(4000, ["model.diffusion_model.out.weight", "conditioner.embedders.0.weight", "first_stage_model.decoder.weight"], 5)
   const c = await uploadAll("a8", ckpt, { kind: "CHECKPOINT", name: "Anime Mix", baseModel: "SDXL", rating: "R18", tags: ["anime", "mix"] })
   const ckptId = c.modelId!
   fakeNow += 10

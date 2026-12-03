@@ -25,7 +25,11 @@ const mossKeys = [
   "text_embedder.proj.weight",
   "video_embedder.weight",
 ]
-const sdxlKeys = ["model.diffusion_model.input_blocks.0.0.weight", "conditioner.embedders.1.model.ln_final.weight"]
+const sdxlKeys = [
+  "model.diffusion_model.input_blocks.0.0.weight",
+  "conditioner.embedders.1.model.ln_final.weight",
+  "first_stage_model.decoder.conv_in.weight",
+]
 
 assert.equal(isMossCheckpointKeys(mossKeys), true)
 assert.equal(isMossCheckpointKeys(mossKeys.map((k) => `model.diffusion_model.${k}`)), true)
@@ -48,6 +52,34 @@ assert.equal(isMossCheckpointKeys(sdxlKeys), false)
     (e: { code?: string }) => e.code === "BASE_MODEL_MISMATCH",
   )
   assert.equal(validateSafetensorsHeader(h.bytes, h.total, "CHECKPOINT", { baseModel: "SDXL" }).isMoss, false)
+}
+
+// CLIP・VAE の有無（SD1.5 / SDXL 系だけ見る）
+{
+  const unetOnly = ["model.diffusion_model.input_blocks.0.0.weight"]
+  const noVae = [...unetOnly, "conditioner.embedders.1.model.ln_final.weight"]
+  const noClip = [...unetOnly, "first_stage_model.decoder.conv_in.weight"]
+  const sd15 = [...unetOnly, "cond_stage_model.transformer.text_model.final_layer_norm.weight", "first_stage_model.decoder.conv_in.weight"]
+  const check = (keys: string[], baseModel: string) => {
+    const h = header(keys)
+    return validateSafetensorsHeader(h.bytes, h.total, "CHECKPOINT", { baseModel })
+  }
+  const missing = (e: { code?: string }) => e.code === "CHECKPOINT_MISSING_PARTS"
+  for (const base of ["SDXL", "PONY", "ILLUSTRIOUS", "NOOBAI"]) {
+    assert.throws(() => check(unetOnly, base), missing)
+    assert.throws(() => check(noVae, base), missing)
+    assert.throws(() => check(noClip, base), missing)
+    assert.equal(check(sdxlKeys, base).isMoss, false)
+  }
+  assert.throws(() => check(unetOnly, "SD1.5"), missing)
+  // SDXL の CLIP（conditioner.）は SD1.5 のものとは別
+  assert.throws(() => check(sdxlKeys, "SD1.5"), missing)
+  assert.equal(check(sd15, "SD1.5").isMoss, false)
+  // 拡散モデルだけが正しい系統・系統不明は今までどおり通す
+  assert.equal(check(unetOnly, "OTHER").isMoss, false)
+  assert.equal(validateSafetensorsHeader(header(unetOnly).bytes, header(unetOnly).total, "CHECKPOINT").isMoss, false)
+  // MOSS は拡散モデルだけが正しい形
+  assert.equal(check(mossKeys, "MOSS").isMoss, true)
 }
 
 const settings = { maxBytes: { ...defaultUserModelMaxBytes }, subscriberCheckpointMaxBytes: defaultSubscriberCheckpointMaxBytes }
