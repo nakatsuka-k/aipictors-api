@@ -87,7 +87,7 @@ env.VIDEO_GENERATION_ENABLED = "1"; delete env.VIDEO_GENERATION_TEST_USER_IDS
 
 // 入力・内容の確認（コインは減らない）
 assert.equal((await create("1", { durationSec: 7 })).body.code, "INVALID_DURATION")
-assert.equal((await create("1", { aspect: "4:3" })).body.code, "INVALID_SIZE")
+assert.equal((await create("1", { aspect: "5:4" })).body.code, "INVALID_SIZE")
 assert.equal((await create("1", { prompt: "" })).body.code, "PROMPT_REQUIRED")
 assert.equal((await create("1", { prompt: "女の子が服を脱ぐ" })).body.code, "PROMPT_NOT_ALLOWED")
 assert.equal((await create("1", { prompt: "a nude girl dancing" })).body.code, "PROMPT_NOT_ALLOWED")
@@ -99,6 +99,11 @@ assert.equal(await net("1"), 0)
 // 古い画面の幅×高さ（704x400）からも縦横が決まる
 r = await create("1", { aspect: undefined, width: 400, height: 704, useFreeSlot: false })
 assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.data.task.aspect, "9:16"); assert.equal(r.body.data.task.width, 720)
+await call("POST", `/internal/video-generation/tasks/${r.body.data.nanoid}/cancel`, { userId: "1" })
+assert.equal(await net("1"), 0)
+// 2:3 などの縦横も選べる（幅×高さは目安の大きさ）
+r = await create("1", { aspect: "2:3", useFreeSlot: false })
+assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.data.task.aspect, "2:3"); assert.equal(r.body.data.task.width, 720); assert.equal(r.body.data.task.height, 1080)
 await call("POST", `/internal/video-generation/tasks/${r.body.data.nanoid}/cancel`, { userId: "1" })
 assert.equal(await net("1"), 0)
 

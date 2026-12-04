@@ -9,7 +9,12 @@ export const VIDEO_ENGINE = "grok"
 
 export type VideoQuality = "normal" | "pro"
 export type VideoMode = "i2v" | "t2v"
-export type VideoAspect = "16:9" | "9:16" | "1:1"
+export type VideoAspect = "16:9" | "3:2" | "4:3" | "1:1" | "3:4" | "2:3" | "9:16"
+
+/** 選べる縦横（xAI の aspect_ratio が受けるもの） */
+export const VIDEO_ASPECTS: readonly VideoAspect[] = ["16:9", "3:2", "4:3", "1:1", "3:4", "2:3", "9:16"]
+
+export const isVideoAspect = (value: unknown): value is VideoAspect => VIDEO_ASPECTS.includes(value as VideoAspect)
 
 /** 1 秒あたりのコイン（プレミアムコインだけで払う） */
 export const VIDEO_COINS_PER_SEC: Record<VideoQuality, number> = { normal: 20, pro: 120 }
@@ -21,8 +26,14 @@ export const VIDEO_MAX_SEC: Record<VideoQuality, number> = { normal: 15, pro: 15
 /** 出力の解像度と、画面に出す幅×高さ（目安） */
 export const VIDEO_RESOLUTION: Record<VideoQuality, string> = { normal: "720p", pro: "1080p" }
 export const VIDEO_SIZES: Record<VideoQuality, Record<VideoAspect, [number, number]>> = {
-  normal: { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [960, 960] },
-  pro: { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1440, 1440] },
+  normal: {
+    "16:9": [1280, 720], "3:2": [1080, 720], "4:3": [960, 720], "1:1": [960, 960],
+    "3:4": [720, 960], "2:3": [720, 1080], "9:16": [720, 1280],
+  },
+  pro: {
+    "16:9": [1920, 1080], "3:2": [1620, 1080], "4:3": [1440, 1080], "1:1": [1440, 1440],
+    "3:4": [1080, 1440], "2:3": [1080, 1620], "9:16": [1080, 1920],
+  },
 }
 
 /**

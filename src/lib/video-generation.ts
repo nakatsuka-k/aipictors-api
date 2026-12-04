@@ -21,6 +21,7 @@ import {
   VIDEO_PLAN_LIMITS,
   VIDEO_SIZES,
   aspectFromSize,
+  isVideoAspect,
   isFreeSlotEligible,
   videoCost,
   videoGenerationEnabled,
@@ -79,7 +80,7 @@ export const parseCreateInput = (input: Record<string, unknown>) => {
   if (durationSec > VIDEO_MAX_SEC[quality]) throw bad("INVALID_DURATION", `高画質は ${VIDEO_MAX_SEC[quality]} 秒までです`)
   // 縦横は aspect（"16:9" など）か、古い画面の幅×高さから決める
   const aspect =
-    input.aspect === "16:9" || input.aspect === "9:16" || input.aspect === "1:1"
+    isVideoAspect(input.aspect)
       ? input.aspect
       : Number(input.width) > 0 && Number(input.height) > 0
         ? aspectFromSize(Number(input.width), Number(input.height))
