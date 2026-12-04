@@ -8,7 +8,7 @@ import { workIdFromSupportSource } from "../lib/creator-payouts/config"
 import { notifySupportReceived } from "../lib/coin-support/notify"
 import { checkSupportMessage, saveSupportMessage } from "../lib/coin-support/message"
 import { requireInternalAuth } from "../lib/auth"
-import { getSupportAvailableWeekStartDates, getSupportPeriodRanking, getSupportSummary, getSupportTotals, getSupportWeeklyRanking, grantSupportCoinsAdmin, revertSupportTransferBySource, transferSupportCoins } from "../lib/coin-support"
+import { getAchievementSupportCounts, getSupportAvailableWeekStartDates, getSupportPeriodRanking, getSupportSummary, getSupportTotals, getSupportWeeklyRanking, grantSupportCoinsAdmin, revertSupportTransferBySource, transferSupportCoins } from "../lib/coin-support"
 import { getGeminiAllowance } from "../lib/gemini-allowance";
 import { isImageGenerationCoinReason, isPremiumCoinGenerationDisabled } from "../lib/coins/generation-setting"
 import { adminAdjustCoins, applyCoinDelta, consumeCoins, ensureInitialCoinGrant, getAdminCoinHistory, getCoinSummary, getConsumedCoinBreakdownBySource } from "../lib/coins"
@@ -575,6 +575,12 @@ coinsRoutes.get("/support/totals/:userId", async (c) => {
   const db = await getDb(c.env);
   const totals = await getSupportTotals({ db, userId: c.req.param("userId") });
   return json({ error: null, data: totals });
+});
+// 実績（支援を送る/もらう）に数える回数。aipictors-system の実績の判定が読む
+coinsRoutes.get("/support/achievement-counts/:userId", async (c) => {
+  const db = await getDb(c.env);
+  const counts = await getAchievementSupportCounts({ db, userId: c.req.param("userId") });
+  return json({ error: null, data: counts });
 });
 coinsRoutes.get("/support/summary/:userId", async (c) => {
   const db = await getDb(c.env);

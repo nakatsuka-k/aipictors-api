@@ -428,3 +428,40 @@ export var getSupportTotals = async (props) => {
     cumulativeReceivedPt: Number(totals?.received_pt_total ?? 0),
   };
 };
+
+// 実績（支援を送る/もらう）に数える最低の額。無料コイン 10 以上、または有料コイン 1 以上（aipictors-system の実績と同じ決まり）
+export var SUPPORT_ACHIEVEMENT_MIN_FREE_COINS = 10;
+export var SUPPORT_ACHIEVEMENT_MIN_PREMIUM_COINS = 1;
+
+// 1 回の推しの記録をまとめる鍵。プロフィール・アプリの推しは source の末尾に :FREE / :PREMIUM が付いて 2 行に分かれ、
+// コメントの推しは同じ source で 2 行になる。どちらも 1 回の推しとして数える
+var supportKeySql = `CASE
+    WHEN source LIKE '%:FREE' THEN substr(source, 1, length(source) - 5)
+    WHEN source LIKE '%:PREMIUM' THEN substr(source, 1, length(source) - 8)
+    ELSE COALESCE(source, 'id:' || id)
+  END`;
+
+var countAchievementSupportsSql = (userColumn, otherColumn) => `SELECT COUNT(*) AS n FROM (
+    SELECT 1 FROM (
+      SELECT ${otherColumn} AS other_user_id, MIN(created_at) AS created_at,
+             SUM(CASE WHEN coin_type = 'FREE' THEN coin_amount ELSE 0 END) AS free_amount,
+             SUM(CASE WHEN coin_type = 'PREMIUM' THEN coin_amount ELSE 0 END) AS premium_amount
+        FROM coin_support_transfers
+       WHERE ${userColumn} = $1
+       GROUP BY ${supportKeySql}
+    )
+    WHERE free_amount >= ${SUPPORT_ACHIEVEMENT_MIN_FREE_COINS} OR premium_amount >= ${SUPPORT_ACHIEVEMENT_MIN_PREMIUM_COINS}
+    GROUP BY other_user_id, date(created_at + 32400, 'unixepoch')
+  )`;
+
+// 実績に数える推しの回数（同じ相手には JST の 1 日に 1 回まで）。今の推しボタン・プロフィール・コメントの推しをすべて含む
+export var getAchievementSupportCounts = async (props) => {
+  const [sent, received] = await Promise.all([
+    props.db.queryOne(countAchievementSupportsSql("sender_user_id", "recipient_user_id"), [props.userId]),
+    props.db.queryOne(countAchievementSupportsSql("recipient_user_id", "sender_user_id"), [props.userId])
+  ]);
+  return {
+    supportsSent: Number(sent?.n ?? 0),
+    supportsReceived: Number(received?.n ?? 0)
+  };
+};
