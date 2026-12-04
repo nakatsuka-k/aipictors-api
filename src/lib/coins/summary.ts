@@ -68,7 +68,9 @@ export var fetchCoinSummary = async (db, userId, options) => {
               0
             ) AS locked_exchange_premium_balance
        FROM coin_lots
-      WHERE user_id = $1`,
+      WHERE user_id = $1
+        AND coin_type = 'PREMIUM'
+        AND source_kind = 'SUPPORT'`,
     [userId]
   ),
     // 受け取った感謝コインのキャンペーン（サイトのお礼の表示は、実際に受け取った人にだけ出す）
