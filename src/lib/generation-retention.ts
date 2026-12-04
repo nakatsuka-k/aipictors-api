@@ -3,7 +3,8 @@
  * 生成画像の保存期間（プランごと）。5 分ごとに少しずつ古い順に見て、期限を過ぎたものを片付ける
  * 期限を過ぎてもすぐには消さず、RETENTION_GRACE_DAYS のあいだ画像を残す（履歴ではグレーにして、プランで戻せると案内する。
  * 期限は今のプランで決まるので、上のプランに入れば戻る）。そのあと R2 の画像だけ消し、履歴の行は生成情報として残す
- * （image_url と thumbnail_image_url を空にする）。利用者が消した行は今まで通り行ごと消す
+ * （image_url と thumbnail_image_url を空にする）。利用者が消した行は生成から DELETED_KEEP_DAYS で行ごと・画像ごと消す
+ * （消した数は generation_purged_daily に日ごとに足し、実績の「生成した回数」は変わらないようにする）
  * 保護した画像は消さない。プランを確かめられないときは何も消さない
  * フロントの app/routes/($lang).generation._index/utils/generation-retention.ts と同じ値にする
  */
@@ -14,6 +15,12 @@ export const RETENTION_DAYS = { FREE: 90, LITE: 180, STANDARD: 365, PREMIUM: 730
 
 /** 期限を過ぎてから画像を消すまで */
 export const RETENTION_GRACE_DAYS = 30;
+
+/**
+ * 利用者が消した履歴を行ごと消すまでの日数。消した行が残っていると、履歴の一覧が表示する 40 件のために
+ * 消した行を数千行読んでいた（genlog の 1 日 約 8,500 万行）。実績の回数の「直近 1 時間」より十分前にする
+ */
+export const DELETED_KEEP_DAYS = 2;
 
 /** 解約などで終わったプランの猶予（すぐに無料の期限にしない） */
 const PLAN_GRACE_SECONDS = 30 * DAY_SECONDS;
@@ -74,6 +81,20 @@ export const toRetentionAction = ({ row, plan, nowMs, enforce }) => {
   return nowMs >= expiresAt + RETENTION_GRACE_DAYS * DAY_SECONDS * 1000 ? "clear" : null;
 };
 
+/** 行ごと消す履歴を、利用者と生成日（日本時間）ごとの数に。失敗した生成は回数に入らないので数えない */
+export const toPurgedDailyCounts = (rows) => {
+  const counts = new Map();
+  for (const row of rows) {
+    if (row.status === "error" || !row.generation_time) continue;
+    const key = `${row.user_id}\u0000${String(row.generation_time).slice(0, 10)}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts].map(([key, n]) => {
+    const [userId, day] = key.split("\u0000");
+    return [Number(userId), day, n];
+  });
+};
+
 export const runGenerationRetention = async (env, nowMs = Date.now()) => {
   if (!env.GENLOG || !env.DB || !env.GENERATIVE_FILES) return null;
   const genlog = env.GENLOG;
@@ -86,14 +107,15 @@ export const runGenerationRetention = async (env, nowMs = Date.now()) => {
 
   const { results: rows } = await genlog
     .prepare(
-      `SELECT id, nanoid, user_id, image_url, thumbnail_image_url, generation_time, is_deleted, is_protected
+      `SELECT id, nanoid, user_id, image_url, thumbnail_image_url, generation_time, status, is_deleted, is_protected
        FROM image_generation_results WHERE id > ?1 ORDER BY id LIMIT ?2`,
     )
     .bind(cursor, BATCH_SIZE)
     .all();
 
-  // 一番短い期限（と猶予）より新しい行に着いたら、今回の見回りは終わり（古い順に並んでいる）
-  const oldestLimit = toSqlTime(nowMs - (RETENTION_DAYS.FREE + RETENTION_GRACE_DAYS) * DAY_SECONDS * 1000);
+  // 消した行を残す日数より新しい行に着いたら、今回の見回りは終わり（古い順に並んでいる）。
+  // それより古く期限の来ていない行は toRetentionAction がそのままにする
+  const oldestLimit = toSqlTime(nowMs + 9 * 3600 * 1000 - DELETED_KEEP_DAYS * DAY_SECONDS * 1000);
   const endIndex = rows.findIndex((row) => row.generation_time && row.generation_time >= oldestLimit);
   const finished = endIndex >= 0 || rows.length < BATCH_SIZE;
   const targets = (endIndex >= 0 ? rows.slice(0, endIndex) : rows).filter((row) => row.generation_time);
@@ -119,6 +141,18 @@ export const runGenerationRetention = async (env, nowMs = Date.now()) => {
     }
     const statements = [];
     if (deleted.length > 0) {
+      const purged = toPurgedDailyCounts(deleted);
+      if (purged.length > 0) {
+        statements.push(
+          genlog
+            .prepare(
+              `INSERT INTO generation_purged_daily (user_id, day, n)
+               SELECT value->>0, value->>1, value->>2 FROM json_each(?1) WHERE true
+               ON CONFLICT (user_id, day) DO UPDATE SET n = n + excluded.n`,
+            )
+            .bind(JSON.stringify(purged)),
+        );
+      }
       statements.push(
         genlog
           .prepare("DELETE FROM image_generation_results WHERE id IN (SELECT value FROM json_each(?1))")

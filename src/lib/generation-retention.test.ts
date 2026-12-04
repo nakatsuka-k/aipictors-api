@@ -1,7 +1,7 @@
 // @ts-nocheck
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { RETENTION_ENFORCE_FROM, toGenerativeFileKey, toRetentionAction } from "./generation-retention";
+import { RETENTION_ENFORCE_FROM, toGenerativeFileKey, toPurgedDailyCounts, toRetentionAction } from "./generation-retention";
 
 const expect = (value) => ({
   toBe: (expected) => assert.strictEqual(value, expected),
@@ -55,5 +55,20 @@ describe("toGenerativeFileKey", () => {
     expect(toGenerativeFileKey(`https://files.aipictors.com/${uuid}`)).toBeNull();
     expect(toGenerativeFileKey("https://generative-files.aipictors.com/sample.png")).toBeNull();
     expect(toGenerativeFileKey(null)).toBeNull();
+  });
+});
+
+describe("toPurgedDailyCounts", () => {
+  it("利用者と生成日ごとに数え、失敗した生成は数えない", () => {
+    assert.deepEqual(
+      toPurgedDailyCounts([
+        { user_id: 5, generation_time: "2026-12-01 23:59:00", status: "generated" },
+        { user_id: 5, generation_time: "2026-12-01 01:00:00.123", status: "generated" },
+        { user_id: 5, generation_time: "2026-12-02 00:00:00", status: "generated" },
+        { user_id: 7, generation_time: "2026-12-01 10:00:00", status: "error" },
+        { user_id: 7, generation_time: null, status: "generated" },
+      ]),
+      [[5, "2026-12-01", 2], [5, "2026-12-02", 1]],
+    );
   });
 });

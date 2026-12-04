@@ -509,7 +509,13 @@ export var countImageGenerationResultsForUserSince = async (db, userId, since, o
         ${options.includeDeleted ? "" : "AND is_deleted = FALSE"}`,
     [userId, since, new Date(since.getTime() - REQUEST_TIME_MARGIN_MS)]
   );
-  return Number(result?.count ?? 0);
+  if (!options.includeDeleted) return Number(result?.count ?? 0);
+  // 消した履歴は生成から 2 日で行ごと消し、数だけ日ごとに残している（src/lib/generation-retention.ts）
+  const purged = await db.queryOne(
+    `SELECT COALESCE(SUM(n), 0) AS count FROM generation_purged_daily WHERE user_id = $1 AND day >= $2`,
+    [userId, new Date(since.getTime() + 9 * 3600 * 1e3).toISOString().slice(0, 10)]
+  ).catch(() => null);
+  return Number(result?.count ?? 0) + Number(purged?.count ?? 0);
 };
 export var countImageGenerationTasksForUserByStatuses = async (db, userId, statuses) => {
   const result = await db.queryOne(
