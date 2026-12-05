@@ -85,11 +85,19 @@ export var buildCancelReminderEmail = (props) => {
   const daily = DAILY_COINS[props.passType] ?? 0;
   const button = (href, label) =>
     `<p><a href="${href}" style="display:inline-block;background:#0ea5e9;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">${label}</a></p>`;
+  // 今の期間に作った枚数（0 枚・不明のときは出さない）
+  const generated = Number.isFinite(props.generatedCount) && props.generatedCount > 0 ? Math.floor(props.generatedCount) : 0;
+  // スタンダード・プレミアムの人には、やめる代わりにライト（月額 480 円）で続ける道も出す
+  const canDowngrade = props.passType === "STANDARD" || props.passType === "PREMIUM";
   const japanese = [
     "<p>Aipictors をご利用いただきありがとうございます。</p>",
     `<p>Aipictors+（${escapeHtml(plan)}）は <b>${escapeHtml(endText)}</b> で終了します。</p>`,
+    generated > 0 ? `<p>今の期間に作った画像は <b>${generated.toLocaleString("ja-JP")} 枚</b> でした。</p>` : "",
     `<p>終了後は、毎日もらえるフリーコインが ${daily} から 100 に減り、1回にまとめて生成できる枚数や広告なしなどの特典もなくなります。</p>`,
     `<p>続ける場合は、プランのページで「解約を取り消す」を押すだけで、今と同じ内容で続けられます。続けると、更新のたびに<b>継続ボーナス ${bonus} プレミアムコイン（期限なし）</b>もお届けします。</p>`,
+    canDowngrade
+      ? "<p>料金を抑えたい場合は、<b>ライト（月額480円・毎日500コイン・広告なし）</b>に変えて続けることもできます。プランのページの「ライト（480円）で続ける」から変えられます。</p>"
+      : "",
     button("https://www.aipictors.com/plus", "プランのページを開く"),
     "<p>このまま終了する場合は、何もしなくて大丈夫です（料金はかかりません）。困っていることがあれば、<a href=\"https://www.aipictors.com/support/chat\">お問い合わせ</a>からお気軽にどうぞ。</p>",
     props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">このようなお知らせを受け取らない</a></p>` : ""
@@ -97,8 +105,12 @@ export var buildCancelReminderEmail = (props) => {
   const english = [
     "<p>Thank you for using Aipictors.</p>",
     `<p>Your Aipictors+ (${escapeHtml(planEn)}) plan ends on <b>${escapeHtml(endTextEn)}</b> (Japan time).</p>`,
+    generated > 0 ? `<p>You made <b>${generated.toLocaleString("en-US")} images</b> during this plan period.</p>` : "",
     `<p>After it ends, your daily free coins go from ${daily} down to 100, and you lose plan benefits such as generating several images per click and no ads.</p>`,
     `<p>To keep your plan, just press "Undo cancellation" on the plan page. If you continue, you also get a <b>renewal bonus of ${bonus} premium coins (no expiry)</b> every time the plan renews.</p>`,
+    canDowngrade
+      ? "<p>If you'd like to pay less, you can also switch to <b>Lite (¥480/month, 500 coins a day, no ads)</b> instead of leaving. Use \"Continue with Lite (480 JPY)\" on the plan page.</p>"
+      : "",
     button("https://www.aipictors.com/en/plus", "Open the plan page"),
     "<p>If you'd rather let it end, you don't need to do anything (you won't be charged). If you need help, <a href=\"https://www.aipictors.com/en/support/chat\">contact us</a> anytime.</p>",
     props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">Stop receiving emails like this</a></p>` : ""
@@ -115,6 +127,19 @@ export var buildCancelReminderEmail = (props) => {
 };
 
 /**
+ * その時刻からあとに作った画像の枚数（生成 1 枚につき coin_ledger に CONSUME が 1 行。索引 user_id, created_at）
+ */
+export var countGeneratedImages = async (db, userId, since) => {
+  if (!Number.isFinite(since) || since <= 0) return 0;
+  const row = await db.queryOne(
+    `SELECT count(*) AS n FROM coin_ledger
+      WHERE user_id = $1 AND created_at >= $2 AND kind = 'CONSUME' AND reason LIKE 'image-generation:%'`,
+    [userId, since]
+  );
+  return Number(row?.n ?? 0);
+};
+
+/**
  * 解約予約中で、あと 2〜3 日で終わる人に一度だけ知らせる（毎日の定期処理から呼ぶ）
  */
 export var sendCancelReminders = async (env, db, getStripeCustomerEmail) => {
@@ -122,7 +147,7 @@ export var sendCancelReminders = async (env, db, getStripeCustomerEmail) => {
   await ensureRetentionTables(db);
   const now = getNow();
   const rows = await db.query(
-    `SELECT s.user_id, s.type, s.current_period_end, s.stripe_subscription_id
+    `SELECT s.user_id, s.type, s.current_period_start, s.current_period_end, s.stripe_subscription_id
        FROM subscriptions s
       WHERE s.status = 'cancellation_requested' AND s.is_disabled = FALSE
         AND s.type IN ('LITE', 'STANDARD', 'PREMIUM')
@@ -143,9 +168,11 @@ export var sendCancelReminders = async (env, db, getStripeCustomerEmail) => {
     const email = await getStripeCustomerEmail(env.STRIPE_SECRET_KEY, customerId, row.stripe_subscription_id).catch(() => null);
     if (!email) continue;
     const optout = secret ? await unsubscribeUrl(secret, String(row.user_id)) : null;
+    const generatedCount = await countGeneratedImages(db, String(row.user_id), Number(row.current_period_start)).catch(() => 0);
     const message = buildCancelReminderEmail({
       passType: row.type,
       periodEnd: Number(row.current_period_end),
+      generatedCount,
       locale: stripeSubscription?.metadata?.locale ?? null,
       optout
     });
