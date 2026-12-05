@@ -125,6 +125,8 @@ export const toVideoTask = (row) => ({
   aspect: row.aspect ?? aspectFromSize(Number(row.width), Number(row.height)),
   resultUrl: row.result_url ?? null,
   thumbUrl: row.thumb_url ?? null,
+  /** 画像から作ったときの元画像（本人の履歴で、同じ画像からもう一度作るのに使う） */
+  startImageUrl: row.start_image_url ?? null,
   error: row.error ?? null,
   createdAt: fromUtcText(row.created_at) ?? 0,
 })

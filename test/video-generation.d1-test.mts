@@ -242,7 +242,9 @@ await setStatus(w.body.data.nanoid, "canceled")
 
 // 画像から: 画像を確かめるまで送らない。G 以外は error・返却。画像は URL のまま渡す
 await premium("6", 1000); await addPlan("6", "LITE")
-const imgOk = (await create("6", { mode: "i2v", startImageUrl: "https://generative-files.aipictors.com/ok.png", prompt: "", useFreeSlot: false })).body.data.nanoid
+const imgOkRes = (await create("6", { mode: "i2v", startImageUrl: "https://generative-files.aipictors.com/ok.png", prompt: "", useFreeSlot: false })).body.data
+assert.equal(imgOkRes.task.startImageUrl, "https://generative-files.aipictors.com/ok.png", "元画像を返す（同じ画像からもう一度作る用）")
+const imgOk = imgOkRes.nanoid
 const imgNg = (await create("6", { mode: "i2v", startImageUrl: "https://generative-files.aipictors.com/ng.png", prompt: "", useFreeSlot: false })).body.data.nanoid
 assert.equal((await task(imgOk)).moderation, null)
 const sentBefore = sent.length
