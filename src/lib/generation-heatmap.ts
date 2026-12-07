@@ -135,7 +135,8 @@ export var getGenerationHeatmap = async (env, { days, nowSeconds }) => {
     .filter((line) => line.trim() !== "")
     .map((line) => JSON.parse(line));
   // 待ちの件数は読めなくてもリクエスト数は返す
-  const queue = await loadQueueLoad(env, fromSeconds, toSeconds).catch(() => null);
+  // 待ちは記録が始まったばかりなので、今の時の途中まで入れる
+  const queue = await loadQueueLoad(env, fromSeconds, nowSeconds + 1).catch(() => null);
   const result = { span, ...summarizeGenerationHeatmap(rows, { fromSeconds, toSeconds }), queue };
   if (cache) {
     await cache.put(
