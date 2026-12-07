@@ -3,6 +3,8 @@
 // 生成の記録（genlog）には国も IP も無いので、操作の記録（Analytics Engine aipictors_events）の generate_success を数える。
 // generate_success は生成画面で依頼が受け付けられた 1 回ごと（枚数ではない）。データセンターからの通信（blob13 = dc）は除く。
 // 生は 90 日で消える（記録は 2026-11-27 から）
+// 待ちの件数は genlog queue_load_samples（cron-gpu-night が 5 分ごとに書く、2026-12-07 から）の曜日×時間の平均
+import { getGenlogDb } from "./db";
 import { EVENT_DATASET, eventsToken, queryEvents } from "./event-log";
 
 var HOUR = 3600;
@@ -67,6 +69,44 @@ export var summarizeGenerationHeatmap = (rows, { fromSeconds, toSeconds }) => {
   };
 };
 
+/**
+ * 5 分ごとの待ちの件数（{ wd, h, waiting, paid, oldest, peak, samples }）→ 曜日×時間の平均の待ち件数（全体・有料・無料）・最古の待ちの平均秒・いちばん多かった待ち。
+ * 記録の無い時は null（グラフで線を切る）
+ */
+export var summarizeQueueLoad = (rows) => {
+  const grid = () => Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => null));
+  const result = { waiting: grid(), paid: grid(), free: grid(), oldestSec: grid(), peak: grid(), samples: 0, from: null };
+  for (const row of rows) {
+    const wd = Number(row.wd);
+    const h = Number(row.h);
+    const n = Number(row.samples) || 0;
+    if (!(wd >= 0 && wd < 7 && h >= 0 && h < 24) || n <= 0) continue;
+    const r1 = (v) => Math.round(Number(v) * 10) / 10;
+    result.waiting[wd][h] = r1(row.waiting);
+    result.paid[wd][h] = r1(row.paid);
+    result.free[wd][h] = r1(Number(row.waiting) - Number(row.paid));
+    result.oldestSec[wd][h] = Math.round(Number(row.oldest));
+    result.peak[wd][h] = Number(row.peak);
+    result.samples += n;
+  }
+  return result;
+};
+
+var loadQueueLoad = async (env, fromSeconds, toSeconds) => {
+  const db = await getGenlogDb(env);
+  const rows = await db.query(
+    `SELECT CAST(strftime('%w', at + 32400, 'unixepoch') AS INTEGER) AS wd, CAST(strftime('%H', at + 32400, 'unixepoch') AS INTEGER) AS h,
+      AVG(waiting) AS waiting, AVG(paid_waiting) AS paid, AVG(oldest_sec) AS oldest, MAX(waiting) AS peak, COUNT(*) AS samples
+    FROM queue_load_samples WHERE at >= $1 AND at < $2 GROUP BY wd, h`,
+    [fromSeconds, toSeconds]
+  );
+  const first = await db.query(`SELECT MIN(at) AS at FROM queue_load_samples WHERE at >= $1`, [fromSeconds]);
+  const summary = summarizeQueueLoad(rows);
+  const at = first?.[0]?.at;
+  summary.from = at ? new Date((Number(at) + JST) * 1000).toISOString().slice(0, 16).replace("T", " ") : null;
+  return summary;
+};
+
 /** 直近 days 日（今日の今の時より前の、終わった時まで）の分布。30 分キャッシュ */
 export var getGenerationHeatmap = async (env, { days, nowSeconds }) => {
   const span = Math.min(Math.max(Math.floor(Number(days) || 28), 1), 90);
@@ -94,7 +134,9 @@ export var getGenerationHeatmap = async (env, { days, nowSeconds }) => {
     .split("\n")
     .filter((line) => line.trim() !== "")
     .map((line) => JSON.parse(line));
-  const result = { span, ...summarizeGenerationHeatmap(rows, { fromSeconds, toSeconds }) };
+  // 待ちの件数は読めなくてもリクエスト数は返す
+  const queue = await loadQueueLoad(env, fromSeconds, toSeconds).catch(() => null);
+  const result = { span, ...summarizeGenerationHeatmap(rows, { fromSeconds, toSeconds }), queue };
   if (cache) {
     await cache.put(
       cacheKey,

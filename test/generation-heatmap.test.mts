@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 
 const API = process.env.API_SRC ?? new URL("../src", import.meta.url).pathname
-const { summarizeGenerationHeatmap } = await import(`${API}/lib/generation-heatmap.ts`)
+const { summarizeGenerationHeatmap, summarizeQueueLoad } = await import(`${API}/lib/generation-heatmap.ts`)
 
 // 2026-11-30（月）00:00 JST = 2026-11-29 15:00 UTC から 14 日
 const fromSeconds = Date.parse("2026-11-29T15:00:00Z") / 1000
@@ -55,5 +55,18 @@ assert.equal(partial.average.jp[1][12], 10)
 const empty = summarizeGenerationHeatmap([], { fromSeconds, toSeconds })
 assert.equal(empty.totals.all, 0)
 assert.equal(empty.average.all[3][3], 0)
+
+// 待ちの件数: 曜日×時間の平均（無料 = 全体 − 有料）、記録の無い時は null
+const queue = summarizeQueueLoad([
+  { wd: 2, h: 22, waiting: 7.25, paid: 1.5, oldest: 301.4, peak: 15, samples: 12 },
+  { wd: 9, h: 1, waiting: 1, paid: 0, oldest: 0, peak: 1, samples: 3 },
+])
+assert.equal(queue.waiting[2][22], 7.3)
+assert.equal(queue.paid[2][22], 1.5)
+assert.equal(queue.free[2][22], 5.8)
+assert.equal(queue.oldestSec[2][22], 301)
+assert.equal(queue.peak[2][22], 15)
+assert.equal(queue.waiting[2][21], null)
+assert.equal(queue.samples, 12)
 
 console.log("generation-heatmap ok")
