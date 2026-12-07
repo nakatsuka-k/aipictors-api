@@ -14,6 +14,7 @@ import {
   enableUserModel,
   listUserModelReports,
   reportUserModel,
+  setUserModelRatingByAdmin,
   getUserModel,
   getUserModelFileResponse,
   listMyUserModels,
@@ -34,6 +35,8 @@ import {
   type ImportSourceDeps,
   type StartImportWorkflow,
 } from "../lib/user-model-imports"
+import { checkPendingUserModelRatings } from "../lib/user-model-rating-check"
+import { taggerClassify } from "./lora-training"
 
 type Bindings = Env
 type AppContext = Context<{ Bindings: Bindings }>
@@ -59,6 +62,9 @@ const defaultImportDeps: GetUserModelImportDeps = (c) => {
       : null,
   }
 }
+
+// 登録者へのお知らせを書く先（aipictors-system の activity。バインドが無い環境では知らせない）
+const activityOf = (c: AppContext) => (c.env as { SYSTEM_ACTIVITY?: D1Database }).SYSTEM_ACTIVITY ?? null
 
 const param = (c: AppContext, name: string) => c.req.param(name) ?? ""
 
@@ -201,7 +207,30 @@ export const createUserModelsRoutes = (
     "/:id/report",
     handle(async (c) => {
       const { db, now } = await getDeps(c)
-      return reportUserModel(db, param(c, "id"), await readJson(c), now)
+      return reportUserModel(db, param(c, "id"), await readJson(c), now, { activity: activityOf(c) })
+    }),
+  )
+
+  // 年齢区分の自動の判定を今すぐ回す（ふだんは 5 分ごとの cron）。{ preview: true, offset } は書かずに全モデルの判定を返す
+  routes.post(
+    "/rating-check",
+    handle(async (c) => {
+      const { db, now } = await getDeps(c)
+      const body = await readJson(c)
+      return checkPendingUserModelRatings(
+        { db, now, classify: taggerClassify(c.env), activity: activityOf(c), source: getImportDeps(c) },
+        typeof body.limit === "number" ? body.limit : 3,
+        { preview: body.preview === true, offset: typeof body.offset === "number" ? body.offset : 0 },
+      )
+    }),
+  )
+
+  // 運営が年齢区分を決める / 決定を外す（{ rating } / { unlock: true }）
+  routes.post(
+    "/:id/rating",
+    handle(async (c) => {
+      const { db, now } = await getDeps(c)
+      return setUserModelRatingByAdmin(db, param(c, "id"), await readJson(c), now)
     }),
   )
 

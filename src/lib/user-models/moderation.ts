@@ -1,8 +1,18 @@
 // 通報と非表示
+import { USER_MODEL_RATINGS } from "./common"
 import type { Db } from "./common"
 import { bad, oneOf } from "./input"
 import { getRow, requireRow } from "./queries"
-import { toUserModel } from "./serialize"
+import {
+  applyRatingFloor,
+  isAdminRatingLocked,
+  isStricterRating,
+  notifyRatingRaised,
+  resolveRatingReports,
+  textRatingFloor,
+  toUserModelRating,
+} from "./rating-guard"
+import { parseJsonArray, toUserModel } from "./serialize"
 import type { UserModelRow } from "./serialize"
 // ---- モデレーション（通報・無効化） ----
 
@@ -11,7 +21,61 @@ export const USER_MODEL_REPORT_REASONS = ["COPYRIGHT", "REAL_PERSON", "ILLEGAL",
 // 未解決の通報がこの件数を超えたモデルは自動で一覧から外す（管理者が確認して戻せる）
 export const USER_MODEL_AUTO_HIDE_REPORTS = 5
 
-export const reportUserModel = async (db: Db, id: string, input: Record<string, unknown>, now: number) => {
+// 年齢区分の通報（WRONG_RATING）がこの人数になったら、運営が見なくても R-18 にする。
+// R-18 は全年齢の一覧から外れてサムネイルがぼかされるだけで、モデルは今までどおり使える（取り違えても運営が戻せる）
+export const USER_MODEL_RATING_REPORTS = 2
+
+// 画像・内容の通報。届いたら 5 分ごとの自動の判定（Civitai の区分・サムネイルと作例の画像）をもう一度回す
+const RECHECK_REASONS: readonly string[] = ["WRONG_RATING", "ILLEGAL"]
+
+/**
+ * 通報を受けたときの年齢区分の自動対応（運営が見なくても動く）:
+ * 1. 名前・タグ・トリガーワードの語をその場で見る
+ * 2. 区分の通報が USER_MODEL_RATING_REPORTS 人になったら R-18 にする
+ * 3. 画像の判定をやり直す印を付ける（次の 5 分ごとの確認で Civitai の区分と画像を見る）
+ * 運営が決めた区分のモデルは変えない
+ */
+const handleRatingReport = async (
+  db: Db,
+  row: UserModelRow,
+  reason: string,
+  now: number,
+  activity: D1Database | null | undefined,
+) => {
+  if (!RECHECK_REASONS.includes(reason) || isAdminRatingLocked(row)) return null
+  await db.execute("UPDATE user_models SET rating_checked_images = NULL WHERE id = $1", [row.id])
+  let raisedTo: string | null = null
+  const textFloor = textRatingFloor({ name: row.name, tags: parseJsonArray(row.tags), triggerWords: row.trigger_words })
+  if (textFloor) {
+    const result = await applyRatingFloor(db, row, textFloor, "text", now)
+    if (result.raised) raisedTo = result.to
+  }
+  const current = (await getRow(db, row.id)) ?? row
+  if (!isStricterRating(toUserModelRating(current.rating), "R15")) {
+    const votes = await db.queryOne<{ n: number | string }>(
+      "SELECT COUNT(*) AS n FROM user_model_reports WHERE model_id = $1 AND reason = 'WRONG_RATING' AND resolved_at IS NULL",
+      [row.id],
+    )
+    const count = Number(votes?.n ?? 0)
+    if (count >= USER_MODEL_RATING_REPORTS) {
+      const result = await applyRatingFloor(db, current, "R18", `report: ${count}`, now)
+      if (result.raised) raisedTo = result.to
+    }
+  }
+  if (raisedTo) {
+    await resolveRatingReports(db, row.id, now)
+    await notifyRatingRaised(activity, { userId: row.user_id, modelId: row.id, name: row.name, to: toUserModelRating(raisedTo)!, nowSec: now })
+  }
+  return raisedTo
+}
+
+export const reportUserModel = async (
+  db: Db,
+  id: string,
+  input: Record<string, unknown>,
+  now: number,
+  opts: { activity?: D1Database | null } = {},
+) => {
   const userId = typeof input.userId === "string" ? input.userId.trim() : ""
   if (!userId) throw bad("INVALID_INPUT", "userId が必要です")
   const reason = oneOf(input.reason ?? null, USER_MODEL_REPORT_REASONS, "reason")!
@@ -25,6 +89,7 @@ export const reportUserModel = async (db: Db, id: string, input: Record<string, 
         created_at = EXCLUDED.created_at, resolved_at = NULL`,
     [id, userId, reason, detail, now],
   )
+  const ratingRaisedTo = await handleRatingReport(db, row, reason, now, opts.activity)
   const open = await db.queryOne<{ n: number | string }>(
     "SELECT COUNT(*) AS n FROM user_model_reports WHERE model_id = $1 AND resolved_at IS NULL",
     [id],
@@ -38,7 +103,30 @@ export const reportUserModel = async (db: Db, id: string, input: Record<string, 
     )
     autoHidden = true
   }
-  return { id, reported: true, openReports, autoHidden }
+  return { id, reported: true, openReports, autoHidden, ratingRaisedTo }
+}
+
+/**
+ * 運営が年齢区分を決める（自動の判定・通報ではこれより後に変わらない。登録者は上げられるが下げられない）。
+ * unlock: true で運営の決定を外して、自動の判定をやり直す
+ */
+export const setUserModelRatingByAdmin = async (db: Db, id: string, input: Record<string, unknown>, now: number) => {
+  const row = await requireRow(db, id)
+  if (input.unlock === true) {
+    await db.execute(
+      "UPDATE user_models SET min_rating = NULL, min_rating_reason = NULL, rating_checked_images = NULL, updated_at = $2 WHERE id = $1",
+      [row.id, now],
+    )
+    return toUserModel((await getRow(db, id))!)
+  }
+  const rating = oneOf(input.rating ?? null, USER_MODEL_RATINGS, "rating")!
+  await db.execute("UPDATE user_models SET rating = $2, min_rating = $2, min_rating_reason = 'admin', updated_at = $3 WHERE id = $1", [
+    row.id,
+    rating,
+    now,
+  ])
+  await resolveRatingReports(db, row.id, now)
+  return toUserModel((await getRow(db, id))!)
 }
 
 // 管理者による無効化 / 生成ワーカーからの sha256 不一致の通知

@@ -19,6 +19,8 @@ export type UserModelDeps = {
   findBySha256?: (sha256: string) => Promise<{
     images: { thumbnailUrl: string; sampleImageUrls: string[] } | null
     source: { url: string; creator: string | null; license: UserModelSourceLicenseInput | null; baseModel: string | null } | null
+    /** 元のモデルの作例から分かる年齢区分の下限（rating-guard.ts） */
+    ratingFloor?: "R15" | "R18" | null
   } | null>
 }
 

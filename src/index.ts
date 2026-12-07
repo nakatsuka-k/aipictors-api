@@ -14,6 +14,7 @@ import { rollupYesterdayEvents } from "./lib/event-log"
 import { runDiscordSyncBatch, sendCoinExpiryDms } from "./lib/discord"
 import { getStripeCustomerEmail } from "./routes/subscriptions"
 import { runWeeklyPickup } from "./lib/user-model-pickups"
+import { checkPendingUserModelRatings } from "./lib/user-model-rating-check"
 import { checkPendingLoraTrainingJobs } from "./lib/lora-training"
 import { taggerClassify } from "./routes/lora-training"
 import { processVideoQueue } from "./lib/video-generation"
@@ -141,6 +142,18 @@ const scheduled = async (controller: ScheduledController, env: any, ctx: Executi
           return null;
         });
         if (pickup && pickup.action !== "kept" && pickup.action !== "waiting") console.log(JSON.stringify({ event: "user_models.pickup.done", ...pickup }));
+        // みんなのモデルの年齢区分の自動の判定（Civitai の区分・サムネイルと作例の画像。見るモデルがなければ 1 文読むだけ）
+        const ratingCheck = await checkPendingUserModelRatings({
+          db,
+          now: getNow(),
+          classify: taggerClassify(env),
+          activity: env.SYSTEM_ACTIVITY ?? null,
+          source: { fetch: (input, init) => fetch(input, init), civitaiToken: env.CIVITAI_API_TOKEN ?? null },
+        }).catch((error) => {
+          console.log(JSON.stringify({ event: "user_models.rating_check.failed", message: String(error?.message ?? error) }));
+          return null;
+        });
+        if (ratingCheck && ratingCheck.checked > 0) console.log(JSON.stringify({ event: "user_models.rating_check.done", ...ratingCheck }));
         const result = await fillRecommendedSettings({
           db,
           fetch: (input, init) => fetch(input, init),

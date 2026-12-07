@@ -17,6 +17,8 @@ import {
 import type { Db, ModelBucket, UserModelDeps, UserModelKind, UserModelStatus } from "./common"
 import { bad, oneOf, optionalString, parseAuthorship, parseEditable, requireUserId, sourceRequiredError } from "./input"
 import { getRow, getUserModelLimit, requireRow } from "./queries"
+import { stricterRating, textRatingFloor } from "./rating-guard"
+import type { UserModelRating } from "./rating-guard"
 import { createSafetensorsValidator } from "./safetensors"
 import { toUserModel } from "./serialize"
 import type { UserModelRow, UserModelSourceLicense } from "./serialize"
@@ -77,11 +79,17 @@ export type ReserveUserModelInput = {
   existingSizeMustMatch?: boolean
   /** 非公開で登録する（学習した LoRA を本人だけが使う）。ふつうのアップロード・取り込みは公開 */
   isPrivate?: boolean
+  /** 元のモデル（Civitai）の作例から分かる年齢区分の下限。名前・タグ・トリガーワードの語はここで合わせて見る */
+  minRating?: { rating: UserModelRating; reason: string } | null
 }
 
 export const reserveUserModelRow = async (deps: UserModelDeps, input: ReserveUserModelInput): Promise<"READY" | "UPLOADING"> => {
   const { id, userId, sha256, sizeBytes, limitBytes, planType, fields } = input
   const sizeMustMatch = input.existingSizeMustMatch ?? true
+  // 年齢区分の下限: 選んだ区分がそれより緩ければ上げて登録する（rating-guard.ts）
+  const textFloor = textRatingFloor({ name: fields.name, tags: fields.tags, triggerWords: fields.triggerWords })
+  const floor = stricterRating(input.minRating?.rating, textFloor)
+  const floorReason = floor === null ? null : floor === input.minRating?.rating ? input.minRating.reason : "text"
   const ctes = `WITH existing AS (
         SELECT id, size_bytes FROM user_models WHERE sha256 = $3 AND status = 'READY' ORDER BY created_at, id LIMIT 1
       ),
@@ -104,7 +112,7 @@ export const reserveUserModelRow = async (deps: UserModelDeps, input: ReserveUse
       fields.baseModel ?? "OTHER",
       fields.triggerWords ?? "",
       fields.recommendedWeight ?? 0.8,
-      fields.rating ?? "G",
+      stricterRating(fields.rating ?? "G", floor),
       JSON.stringify(fields.tags ?? []),
       fields.thumbnailUrl ?? null,
       JSON.stringify(fields.sampleImageUrls ?? []),
@@ -124,6 +132,8 @@ export const reserveUserModelRow = async (deps: UserModelDeps, input: ReserveUse
       input.isImport ?? Boolean(input.source),
       input.isOriginal === undefined || input.isOriginal === null ? null : input.isOriginal ? 1 : 0,
       input.isPrivate ? 1 : 0,
+      floor,
+      floorReason,
     ]
   // 判定に使う値は INSERT の前に読む（同じトランザクション。D1 は書き込みを 1 本ずつ順に実行するのでロックは要らない）
   const [stateResult, insertResult] = await deps.db.batch([
@@ -141,14 +151,15 @@ export const reserveUserModelRow = async (deps: UserModelDeps, input: ReserveUse
         INSERT INTO user_models(
           id, user_id, kind, name, description, base_model, trigger_words, recommended_weight, rating, tags,
           thumbnail_url, sample_image_urls, original_filename, sha256, size_bytes, r2_key, status, created_at, updated_at,
-          source_url, source_creator, source_license, source_base_model, import_status, recommended_settings, is_original, is_private
+          source_url, source_creator, source_license, source_base_model, import_status, recommended_settings, is_original, is_private,
+          min_rating, min_rating_reason
         )
         SELECT $1, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $3,
                CASE WHEN EXISTS (SELECT 1 FROM existing) THEN (SELECT size_bytes FROM existing) ELSE $15 END, $16,
                CASE WHEN EXISTS (SELECT 1 FROM existing) THEN 'READY' ELSE 'UPLOADING' END, $17, $17,
                $20, $21, $22, $23,
                CASE WHEN $20 IS NULL OR NOT $26 THEN NULL WHEN EXISTS (SELECT 1 FROM existing) THEN 'DONE' ELSE 'QUEUED' END,
-               $24, $27, $28
+               $24, $27, $28, $29, $30
          WHERE (SELECT bytes FROM used)
                + CASE WHEN EXISTS (SELECT 1 FROM existing) THEN (SELECT size_bytes FROM existing) ELSE $15 END <= $18
            AND NOT EXISTS (SELECT 1 FROM mine)
@@ -259,6 +270,7 @@ export const createUserModelUpload = async (deps: UserModelDeps, input: Record<s
     isImport: false,
     isOriginal: found?.source ? null : authorship.isOriginal === true ? true : manualSource ? false : null,
     isPrivate: input.isPrivate === true,
+    minRating: found?.ratingFloor ? { rating: found.ratingFloor, reason: "civitai" } : null,
   })
   if (inserted === "READY") {
     return {

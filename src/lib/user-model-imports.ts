@@ -37,6 +37,7 @@ import {
 } from "./user-models"
 import { resolveCoinPlanType, toPlanType } from "./daily-coins"
 import type { Db } from "./user-models/common"
+import { civitaiRatingFloor, isStricterRating, stricterRating, textRatingFloor } from "./user-models/rating-guard"
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -113,6 +114,7 @@ type CivitaiImage = { url?: string; nsfwLevel?: number; type?: string; nsfw?: un
 type CivitaiVersion = {
   id: number
   modelId?: number
+  nsfwLevel?: number
   name?: string
   baseModel?: string
   trainedWords?: string[]
@@ -127,6 +129,7 @@ type CivitaiModel = {
   description?: string | null
   type?: string
   nsfw?: boolean
+  nsfwLevel?: number
   tags?: Array<string | { name?: string }>
   creator?: { username?: string | null } | null
   allowNoCredit?: boolean
@@ -284,6 +287,8 @@ export const findCivitaiBySha256 = async (deps: ImportSourceDeps, sha256: string
         ? await fetchCivitaiJson<CivitaiModel>(deps, `/models/${version.modelId}`).catch(() => null)
         : null
     return {
+      // いちばん穏やかな作例でも R / X 以上のモデルは、登録者が選んだ区分より厳しい区分で登録する
+      ratingFloor: civitaiRatingFloor({ model: model ?? {}, version }),
       images:
         images.length === 0
           ? null
@@ -302,6 +307,27 @@ export const findCivitaiBySha256 = async (deps: ImportSourceDeps, sha256: string
     }
   } catch {
     return null
+  }
+}
+
+/**
+ * 登録済みのモデルの出典（Civitai の URL）から、作例の区分で決まる年齢区分の下限を読む（5 分ごとの確認・通報のとき）。
+ * Civitai の URL でなければ null。Civitai に聞けなかったときは例外（呼び出し側で次の回に回す）
+ */
+export const fetchCivitaiRatingFloor = async (deps: ImportSourceDeps, sourceUrl: string | null | undefined) => {
+  if (!sourceUrl) return null
+  let ref: CivitaiRef
+  try {
+    ref = parseCivitaiUrl(sourceUrl)
+  } catch {
+    return null
+  }
+  try {
+    return civitaiRatingFloor(await fetchCivitaiModel(deps, ref))
+  } catch (error) {
+    // 元のモデルが消えている・非公開になっているときは、Civitai からは分からない
+    if (error instanceof UserModelError && error.status === 404) return null
+    throw error
   }
 }
 
@@ -367,6 +393,8 @@ export const buildImportPlan = (model: CivitaiModel, version: CivitaiVersion) =>
     .join(", ")
     .slice(0, 1000)
   const images = pickSafeImages(version.images)
+  const civitaiFloor = civitaiRatingFloor({ model, version })
+  const ratingFloor = stricterRating(civitaiFloor, textRatingFloor({ name, tags, triggerWords }))
   return {
     source: "civitai" as const,
     sourceUrl,
@@ -384,8 +412,12 @@ export const buildImportPlan = (model: CivitaiModel, version: CivitaiVersion) =>
     baseModelSupported: baseModel !== "OTHER" && !(baseModel === "MOSS" && kind === "LORA"),
     triggerWords,
     tags,
-    rating: model.nsfw ? ("R18" as const) : ("G" as const),
-    nsfw: Boolean(model.nsfw),
+    // 画面の初期値。nsfw のモデルは R-18 を勧める（一般向けのチェックポイントにも付くので、登録者は下げられる）
+    rating: stricterRating(model.nsfw ? "R18" : "G", ratingFloor)!,
+    // 登録者が選べるいちばん下の区分（作例がすべて R / X 以上、または名前・タグ・トリガーワードが R-18 の語）
+    minRating: ratingFloor,
+    minRatingReason: ratingFloor === null ? null : ratingFloor === civitaiFloor ? "civitai" : "text",
+    nsfw: Boolean(model.nsfw) || isStricterRating(ratingFloor, "R15"),
     thumbnailUrl: images[0]?.url ? civitaiImageUrl(images[0].url, 450) : null,
     sampleImageUrls: images.slice(0, 8).map((image) => civitaiImageUrl(image.url!, 1024)),
     filename: (file.name ?? `civitai-${version.id}.safetensors`).slice(0, 255),
@@ -515,12 +547,14 @@ export const startUserModelImport = async (
       recommendedWeight: undefined,
       // Civitai にはおすすめ設定の決まった項目がないので、登録後に編集で入れてもらう
       recommendedSettings: undefined,
-      rating: rating ?? plan.rating,
+      // 選んだ区分が下限より緩ければ、下限で登録する
+      rating: stricterRating(rating ?? plan.rating, plan.minRating)!,
       tags: plan.tags,
       thumbnailUrl,
       sampleImageUrls: plan.sampleImageUrls,
     },
     source: { url: plan.sourceUrl, creator: plan.creator, license: plan.license, baseModel: plan.sourceBaseModel },
+    minRating: plan.minRating ? { rating: plan.minRating, reason: plan.minRatingReason ?? "civitai" } : null,
   })
   if (inserted === "UPLOADING") {
     try {

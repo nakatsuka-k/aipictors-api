@@ -3,6 +3,7 @@ import { UserModelError, isUserModelId } from "./common"
 import type { Db, UserModelDeps } from "./common"
 import { bad, parseAuthorship, parseEditable, requireUserId, sourceRequiredError } from "./input"
 import { requireRow } from "./queries"
+import { isAdminRatingLocked, stricterRating, textRatingFloor, toUserModelRating } from "./rating-guard"
 import { parseJsonArray, parseRecommendedSettings, readRecommendedSettings, toUserModel } from "./serialize"
 import type { UserModelRecommendedSettings, UserModelRow } from "./serialize"
 import { abortQuietly, shaLockKey } from "./upload"
@@ -62,6 +63,17 @@ export const updateUserModel = async (db: Db, id: string, input: Record<string, 
     if (!a.sourceUrl || !a.sourceCreator) throw sourceRequiredError()
     authorship = { isOriginal: 0, url: a.sourceUrl, creator: a.sourceCreator }
   }
+  // 年齢区分は下限（自動の判定・通報）より下げられない。名前・タグ・トリガーワードに R-18 の語を入れたときはその場で上げる
+  const currentFloor = toUserModelRating(row.min_rating)
+  const textFloor = isAdminRatingLocked(row)
+    ? null
+    : textRatingFloor({
+        name: e.name ?? row.name,
+        tags: e.tags ?? parseJsonArray(row.tags),
+        triggerWords: e.triggerWords ?? row.trigger_words,
+      })
+  const nextFloor = stricterRating(currentFloor, textFloor)
+  const nextRating = stricterRating(e.rating ?? toUserModelRating(row.rating), nextFloor)
   const updated = await db.queryOne<UserModelRow>(
     `UPDATE user_models SET
         name = COALESCE($2, name),
@@ -78,7 +90,9 @@ export const updateUserModel = async (db: Db, id: string, input: Record<string, 
         recommended_settings_auto_at = CASE WHEN $13 THEN COALESCE(recommended_settings_auto_at, $12) ELSE recommended_settings_auto_at END,
         is_original = CASE WHEN $15 THEN $16 ELSE is_original END,
         source_url = CASE WHEN $15 THEN $17 ELSE source_url END,
-        source_creator = CASE WHEN $15 THEN $18 ELSE source_creator END
+        source_creator = CASE WHEN $15 THEN $18 ELSE source_creator END,
+        min_rating = COALESCE($19, min_rating),
+        min_rating_reason = CASE WHEN $20 THEN 'text' ELSE min_rating_reason END
       WHERE id = $1 AND status <> 'DELETED'
       RETURNING *`,
     [
@@ -88,7 +102,7 @@ export const updateUserModel = async (db: Db, id: string, input: Record<string, 
       e.baseModel ?? null,
       e.triggerWords ?? null,
       e.recommendedWeight ?? null,
-      e.rating ?? null,
+      nextRating ?? null,
       e.tags ? JSON.stringify(e.tags) : null,
       nextThumbnailUrl !== undefined,
       nextThumbnailUrl ?? null,
@@ -100,6 +114,8 @@ export const updateUserModel = async (db: Db, id: string, input: Record<string, 
       authorship?.isOriginal ?? null,
       authorship?.url ?? null,
       authorship?.creator ?? null,
+      nextFloor,
+      nextFloor !== currentFloor,
     ],
   )
   if (!updated) throw new UserModelError(404, "NOT_FOUND", "モデルが見つかりません")

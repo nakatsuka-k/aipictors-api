@@ -41,6 +41,11 @@ export type UserModelRow = {
   is_original?: number | string | null
   // 1 = 非公開（本人だけが使える）。公開にしたら戻せない
   is_private?: number | string | null
+  // 年齢区分の下限（自動の判定・通報。rating-guard.ts）
+  min_rating?: string | null
+  min_rating_reason?: string | null
+  rating_checked_images?: string | null
+  rating_check_result?: string | null
 }
 
 export const parseJsonArray = (value: string | null | undefined): string[] => {
@@ -185,6 +190,8 @@ export const toUserModel = (row: UserModelRow) => {
     triggerWords: row.trigger_words,
     recommendedWeight,
     rating: row.rating,
+    // 登録者が編集で選べるいちばん下の区分（自動の判定・通報で上がる。無ければ null）
+    minRating: row.min_rating ?? null,
     tags: parseJsonArray(row.tags),
     thumbnailUrl: row.thumbnail_url,
     sampleImageUrls: parseJsonArray(row.sample_image_urls),
