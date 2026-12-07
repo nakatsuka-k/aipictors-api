@@ -45,6 +45,12 @@ assert.equal(late.from, "2026-12-07")
 assert.deepEqual(late.days, [1, 1, 1, 1, 1, 1, 1])
 assert.equal(late.average.jp[1][12], 9)
 
+// 今日の途中まで（月曜 12:00 JST に終わる）なら、月曜 12 時以降は前の週の分だけで割る
+const partial = summarizeGenerationHeatmap(rows, { fromSeconds, toSeconds: Date.parse("2026-12-07T03:00:00Z") / 1000 })
+assert.equal(partial.average.all[1][11], 0)
+assert.equal(partial.average.all[1][12], 12)
+assert.equal(partial.average.jp[1][12], 10)
+
 // 行が無いとき
 const empty = summarizeGenerationHeatmap([], { fromSeconds, toSeconds })
 assert.equal(empty.totals.all, 0)

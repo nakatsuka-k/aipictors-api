@@ -20,7 +20,7 @@ var emptyGrid = () => Array.from({ length: 7 }, () => Array.from({ length: 24 },
 
 /**
  * 時ごとの国別の件数（{ h, country, n }）→ 曜日×時間の 1 日あたりの平均（全体・日本・海外）と国別の合計。
- * 平均は「その曜日が期間に何日あったか」で割る（データの最初の日から数える。始まったばかりの曜日も平均になる）
+ * 平均は「その曜日のその時が期間に何回あったか」で割る（データの最初の時から、終わった時まで。始まったばかりの曜日・今日の途中も平均になる）
  */
 export var summarizeGenerationHeatmap = (rows, { fromSeconds, toSeconds }) => {
   const sums = { all: emptyGrid(), jp: emptyGrid(), overseas: emptyGrid() };
@@ -30,7 +30,7 @@ export var summarizeGenerationHeatmap = (rows, { fromSeconds, toSeconds }) => {
     const n = Number(row.n) || 0;
     if (n <= 0) continue;
     const at = Date.parse(`${String(row.h).replace(" ", "T")}Z`) / 1000;
-    if (!Number.isFinite(at)) continue;
+    if (!Number.isFinite(at) || at < fromSeconds || at >= toSeconds) continue;
     first = first === null ? at : Math.min(first, at);
     const { wd, h } = jstParts(row.h);
     const country = String(row.country || "").toUpperCase() || "??";
@@ -40,14 +40,18 @@ export var summarizeGenerationHeatmap = (rows, { fromSeconds, toSeconds }) => {
     else if (country !== "??") sums.overseas[wd][h] += n;
     countries.set(country, (countries.get(country) ?? 0) + n);
   }
-  // 曜日ごとの日数（JST の日付で、データの最初の日〜終わり）
-  const days = Array.from({ length: 7 }, () => 0);
+  // 曜日×時間ごとに、期間（データの最初の時〜終わった時）にその時が何回あったか。今日のまだ来ていない時は数えない
   const start = Math.max(fromSeconds, first ?? toSeconds);
+  const hours = emptyGrid();
+  for (let t = Math.floor(start / HOUR) * HOUR; t < toSeconds; t += HOUR) {
+    const d = new Date((t + JST) * 1000);
+    hours[d.getUTCDay()][d.getUTCHours()] += 1;
+  }
+  const days = hours.map((counts) => Math.max(...counts));
   const startDay = Math.floor((start + JST) / 86400);
   const endDay = Math.floor((toSeconds - 1 + JST) / 86400);
-  for (let d = startDay; d <= endDay; d += 1) days[new Date(d * 86400000).getUTCDay()] += 1;
   const average = (grid) =>
-    grid.map((hours, wd) => hours.map((n) => (days[wd] > 0 ? Math.round((n / days[wd]) * 10) / 10 : 0)));
+    grid.map((row, wd) => row.map((n, h) => (hours[wd][h] > 0 ? Math.round((n / hours[wd][h]) * 10) / 10 : 0)));
   const total = (grid) => grid.reduce((a, hours) => a + hours.reduce((b, n) => b + n, 0), 0);
   return {
     from: new Date((startDay * 86400) * 1000).toISOString().slice(0, 10),
