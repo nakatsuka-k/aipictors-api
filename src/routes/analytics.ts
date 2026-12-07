@@ -17,6 +17,7 @@ import { getDb, getNow } from "../lib/db"
 import { json } from "../lib/json"
 import { getLeaveReasonStats } from "../lib/leave-survey"
 import { listEventSummary, rollupEventDay } from "../lib/event-log"
+import { getGenerationHeatmap } from "../lib/generation-heatmap"
 
 /**
  * 分析ページ（/admin/analytics）と運営の分析用の日別の数字
@@ -157,6 +158,16 @@ analyticsRoutes.get("/events", async (c) => {
   const db = await getDb(c.env);
   const rows = await listEventSummary(db, { from, to, kind, event: c.req.query("event") ?? "" });
   return json({ from, to, kind, rows });
+});
+
+/** 生成のリクエスト数の曜日×時間（JST）の分布と日本・海外の内訳（lib/generation-heatmap.ts）。?days=28（1〜90） */
+analyticsRoutes.get("/generation-heatmap", async (c) => {
+  if (!canRead(c)) return json({ error: "Unauthorized" }, 401);
+  try {
+    return json(await getGenerationHeatmap(c.env, { days: c.req.query("days") ?? "28", nowSeconds: getNow() }));
+  } catch (error) {
+    return json({ error: String(error?.message ?? error).slice(0, 300) }, 502);
+  }
 });
 
 /** 操作の記録のまとめを作り直す { day: "YYYY-MM-DD" }（既定は前日。生が残っている 90 日まで） */

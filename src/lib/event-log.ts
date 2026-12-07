@@ -139,7 +139,7 @@ var sessionSource = (views) => {
 };
 
 /** Analytics Engine の SQL API（読み取りの権限があるトークン） */
-var queryEvents = async (token, sql) => {
+export var queryEvents = async (token, sql) => {
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/analytics_engine/sql`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
@@ -478,7 +478,7 @@ var createArchive = () => {
 
 export var archiveKeyOf = (day) => `events/${day.slice(0, 4)}/${day.slice(5, 7)}/${day.slice(8, 10)}.ndjson.gz`;
 
-var eventsToken = (env) => env.CF_EVENTS_TOKEN || env.CF_ANALYTICS_TOKEN || env.CF_BILLING_TOKEN || null;
+export var eventsToken = (env) => env.CF_EVENTS_TOKEN || env.CF_ANALYTICS_TOKEN || env.CF_BILLING_TOKEN || null;
 
 /** 1 日分を読み、R2 に残し、まとめを D1 に書く */
 export var rollupEventDay = async (env, db, day) => {
