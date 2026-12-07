@@ -58,7 +58,8 @@ assert.equal(empty.average.all[3][3], 0)
 
 // 待ちの件数: 曜日×時間の平均（無料 = 全体 − 有料）、記録の無い時は null
 const queue = summarizeQueueLoad([
-  { wd: 2, h: 22, waiting: 7.25, paid: 1.5, oldest: 301.4, peak: 15, samples: 12 },
+  { wd: 2, h: 22, waiting: 7.25, paid: 1.5, oldest: 301.4, peak: 15, gpus: 3.25, samples: 12 },
+  { wd: 2, h: 21, waiting: 2, paid: 0, oldest: 30, peak: 3, gpus: null, samples: 12 },
   { wd: 9, h: 1, waiting: 1, paid: 0, oldest: 0, peak: 1, samples: 3 },
 ])
 assert.equal(queue.waiting[2][22], 7.3)
@@ -66,7 +67,10 @@ assert.equal(queue.paid[2][22], 1.5)
 assert.equal(queue.free[2][22], 5.8)
 assert.equal(queue.oldestSec[2][22], 301)
 assert.equal(queue.peak[2][22], 15)
-assert.equal(queue.waiting[2][21], null)
-assert.equal(queue.samples, 12)
+assert.equal(queue.gpus[2][22], 3.3)
+// 台数を記録する前の時は null
+assert.equal(queue.gpus[2][21], null)
+assert.equal(queue.waiting[2][20], null)
+assert.equal(queue.samples, 24)
 
 console.log("generation-heatmap ok")

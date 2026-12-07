@@ -70,12 +70,12 @@ export var summarizeGenerationHeatmap = (rows, { fromSeconds, toSeconds }) => {
 };
 
 /**
- * 5 分ごとの待ちの件数（{ wd, h, waiting, paid, oldest, peak, samples }）→ 曜日×時間の平均の待ち件数（全体・有料・無料）・最古の待ちの平均秒・いちばん多かった待ち。
- * 記録の無い時は null（グラフで線を切る）
+ * 5 分ごとの待ちの件数（{ wd, h, waiting, paid, oldest, peak, gpus, samples }）→ 曜日×時間の平均の待ち件数（全体・有料・無料）・最古の待ちの平均秒・いちばん多かった待ち・動いていた生成機の平均台数。
+ * 記録の無い時は null（グラフで線を切る）。台数は 12/7 夕方から記録しているので、それより前の時は null
  */
 export var summarizeQueueLoad = (rows) => {
   const grid = () => Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => null));
-  const result = { waiting: grid(), paid: grid(), free: grid(), oldestSec: grid(), peak: grid(), samples: 0, from: null };
+  const result = { waiting: grid(), paid: grid(), free: grid(), oldestSec: grid(), peak: grid(), gpus: grid(), samples: 0, from: null };
   for (const row of rows) {
     const wd = Number(row.wd);
     const h = Number(row.h);
@@ -87,6 +87,7 @@ export var summarizeQueueLoad = (rows) => {
     result.free[wd][h] = r1(Number(row.waiting) - Number(row.paid));
     result.oldestSec[wd][h] = Math.round(Number(row.oldest));
     result.peak[wd][h] = Number(row.peak);
+    result.gpus[wd][h] = row.gpus == null ? null : r1(row.gpus);
     result.samples += n;
   }
   return result;
@@ -96,7 +97,7 @@ var loadQueueLoad = async (env, fromSeconds, toSeconds) => {
   const db = await getGenlogDb(env);
   const rows = await db.query(
     `SELECT CAST(strftime('%w', at + 32400, 'unixepoch') AS INTEGER) AS wd, CAST(strftime('%H', at + 32400, 'unixepoch') AS INTEGER) AS h,
-      AVG(waiting) AS waiting, AVG(paid_waiting) AS paid, AVG(oldest_sec) AS oldest, MAX(waiting) AS peak, COUNT(*) AS samples
+      AVG(waiting) AS waiting, AVG(paid_waiting) AS paid, AVG(oldest_sec) AS oldest, MAX(waiting) AS peak, AVG(gpus) AS gpus, COUNT(*) AS samples
     FROM queue_load_samples WHERE at >= $1 AND at < $2 GROUP BY wd, h`,
     [fromSeconds, toSeconds]
   );
