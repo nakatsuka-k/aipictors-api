@@ -76,16 +76,18 @@ export var LOYALTY_PERKS_HTML_JA = [
   "<ul style=\"padding-left:20px;margin:8px 0\">",
   "<li><b>2か月目</b>: 継続者だけのヘッダー枠「継続の月桂樹」・毎日のコイン <b>+10%</b></li>",
   "<li><b>3か月目</b>: 保護できる生成画像 <b>+50枚</b></li>",
-  "<li><b>6か月目</b>: 継続バッジ・毎日のコイン <b>+20%</b></li>",
+  "<li><b>6か月目</b>: 毎日のコイン <b>+20%</b></li>",
   "<li><b>12か月目</b>: 特別なヘッダー枠「継続の金冠」・毎日のコイン <b>+30%</b></li>",
+  "<li>続けた期間で上がる<b>継続の実績バッジ</b>（1か月 ROOKIE → 3か月 REGULAR → 6か月 MASTER → 1年 LEGEND → 2年 GOD → 3年 MYTHIC）</li>",
   "</ul>"
 ].join("");
 export var LOYALTY_PERKS_HTML_EN = [
   "<ul style=\"padding-left:20px;margin:8px 0\">",
   "<li><b>Month 2</b>: a members-only header frame and <b>+10%</b> daily coins</li>",
   "<li><b>Month 3</b>: <b>+50</b> protected images</li>",
-  "<li><b>Month 6</b>: a loyalty badge and <b>+20%</b> daily coins</li>",
+  "<li><b>Month 6</b>: <b>+20%</b> daily coins</li>",
   "<li><b>Month 12</b>: a special header frame and <b>+30%</b> daily coins</li>",
+  "<li>A <b>loyalty badge</b> that ranks up as you stay (1 month ROOKIE → 3 REGULAR → 6 MASTER → 1 year LEGEND → 2 GOD → 3 MYTHIC)</li>",
   "</ul>"
 ].join("");
 
@@ -113,7 +115,7 @@ export var buildCancelReminderEmail = (props) => {
     generated > 0 ? `<p>今の期間に作った画像は <b>${generated.toLocaleString("ja-JP")} 枚</b> でした。</p>` : "",
     `<p>終了後は、毎日もらえるフリーコインが ${daily} から 100 に減り、1回にまとめて生成できる枚数や広告なしなどの特典もなくなります。</p>`,
     `<p>続ける場合は、プランのページで「解約を取り消す」を押すだけで、今と同じ内容で続けられます。続けると、更新のたびに<b>継続ボーナス ${bonus} プレミアムコイン（期限なし）</b>もお届けします。</p>`,
-    "<p>また、続けた期間に応じて特典が増える<b>継続特典</b>を始めました（2026年12月9日から数えます）。</p>" + LOYALTY_PERKS_HTML_JA + "<p>解約するとここまで続けた期間はリセットされます。1か月休止なら期間はそのまま残ります。</p>",
+    "<p>また、続けた期間に応じて特典が増える<b>継続特典</b>があります（これまで続けてきた期間も数えます）。</p>" + LOYALTY_PERKS_HTML_JA + "<p>解約するとここまで続けた期間はリセットされます。1か月休止なら期間はそのまま残ります。</p>",
     canDowngrade
       ? "<p>料金を抑えたい場合は、<b>ライト（月額480円・毎日500コイン・広告なし）</b>に変えて続けることもできます。プランのページの「ライト（480円）で続ける」から変えられます。</p>"
       : "",
@@ -127,7 +129,7 @@ export var buildCancelReminderEmail = (props) => {
     generated > 0 ? `<p>You made <b>${generated.toLocaleString("en-US")} images</b> during this plan period.</p>` : "",
     `<p>After it ends, your daily free coins go from ${daily} down to 100, and you lose plan benefits such as generating several images per click and no ads.</p>`,
     `<p>To keep your plan, just press "Undo cancellation" on the plan page. If you continue, you also get a <b>renewal bonus of ${bonus} premium coins (no expiry)</b> every time the plan renews.</p>`,
-    "<p>We also started <b>loyalty perks</b> that grow the longer you stay (counted from December 9, 2026):</p>" + LOYALTY_PERKS_HTML_EN + "<p>Canceling resets the time you've stayed. Pausing for a month keeps it.</p>",
+    "<p>We also have <b>loyalty perks</b> that grow the longer you stay (the time you have already stayed counts):</p>" + LOYALTY_PERKS_HTML_EN + "<p>Canceling resets the time you've stayed. Pausing for a month keeps it.</p>",
     canDowngrade
       ? "<p>If you'd like to pay less, you can also switch to <b>Lite (¥480/month, 500 coins a day, no ads)</b> instead of leaving. Use \"Continue with Lite (480 JPY)\" on the plan page.</p>"
       : "",

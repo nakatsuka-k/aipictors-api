@@ -7,7 +7,8 @@ import { json } from "../lib/json"
 import { getArray, getNumber, getRecord, getString } from "../lib/record-fields"
 import { getPlanAmount, getPricingSettings } from "../lib/pricing"
 import { saveCancelReason, sendLoyaltyLaunchNotices } from "../lib/retention"
-import { getLoyaltyRow, toLoyaltyStatus } from "../lib/loyalty-tenure"
+import { backfillTenure, getLoyaltyRow, toLoyaltyStatus } from "../lib/loyalty-tenure"
+import { jstDateKey } from "../lib/daily-coins"
 import { isPrepaidSubscriptionId, isStripeSubscriptionId } from "../lib/prepaid-pass"
 import { getActivePause, pauseSubscription, toPauseResponse, unpauseSubscription } from "../lib/subscription-pause"
 import { applyStandardUpgradeOffer, getStandardUpgradeCouponId, getStandardUpgradeOffer, markStandardUpgradeOfferUsed } from "../lib/standard-upgrade-offer"
@@ -155,6 +156,13 @@ subscriptionRoutes.post("/cancel-reason", async (c) => {
 subscriptionRoutes.post("/loyalty-launch-notice", async (c) => {
   const db = await getDb(c.env);
   const result = await sendLoyaltyLaunchNotices(c.env, db, getStripeCustomerEmail, { dryRun: c.req.query("dryRun") === "1" });
+  return json({ error: null, data: result });
+});
+// 過去の契約から継続の日数を入れる（運営が 1 回呼ぶ。?dryRun=1 で人数だけ）
+subscriptionRoutes.post("/loyalty-backfill", async (c) => {
+  const db = await getDb(c.env);
+  const now = Math.floor(Date.now() / 1000);
+  const result = await backfillTenure({ db, core: c.env.SYSTEM_CORE ?? null, now, today: jstDateKey(now), dryRun: c.req.query("dryRun") === "1" });
   return json({ error: null, data: result });
 });
 // 継続特典の状態（プランのページ・解約の画面・保護できる枚数の表示に使う）

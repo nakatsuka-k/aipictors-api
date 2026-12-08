@@ -75,11 +75,14 @@ for (let n = 1; n <= 30; n++) await L.runLoyaltyJob({ db, core, notify, ...day(n
 // 31 日目 = 2 か月目。ヘッダー枠を 1 回だけ付けてお知らせ
 assert.equal((await row("101"))?.active_days, 31)
 assert.equal((await row("101"))?.notified_months, 2)
-assert.equal(coreCalls.length, 1)
-assert.equal((coreCalls[0][0] as { v: unknown[] }).v[1], "header:loyalty-laurel")
+const frameCalls = () => coreCalls.filter((c) => String((c[0] as { sql: string }).sql).includes("gacha_user_items"))
+assert.equal(frameCalls().length, 1)
+assert.equal((frameCalls()[0][0] as { v: unknown[] }).v[1], "header:loyalty-laurel")
+// 継続の実績: 30 日を超えたので plan-tenure-30 を記録する文が送られている
+assert.ok(coreCalls.some((c) => String((c[1] as { sql?: string })?.sql ?? "").includes("user_achievement_unlocks")))
 assert.deepEqual(notified, [{ userId: "101", milestones: [2] }])
 await L.runLoyaltyJob({ db, core, notify, ...day(31) })
-assert.equal(coreCalls.length, 1)
+assert.equal(frameCalls().length, 1)
 assert.equal(notified.length, 1)
 // 解約した人は 3 日以上切れたので 0 に戻る。休止中の人は 0 に戻らない
 assert.equal((await row("leaver"))?.active_days, 0)
@@ -100,5 +103,37 @@ const byUser = Object.fromEntries(granted.map((g: { user_id: string; free_delta:
 assert.equal(byUser["101"], 1100)
 assert.equal(byUser.leaver, 500)
 console.log("loyalty-tenure ok")
+// 過去の契約: 3 日以内の切れ目はつながる、お試しは数えない、今続いているのは最後のつながりだけ
+const now2 = t0
+const hist = L.computeTenureFromHistory(
+  [
+    { user_id: "a", created_at: now2 - 400 * DAY, current_period_end: now2 - 300 * DAY, trial_end: null, status: "canceled", stripe_subscription_id: "sub_1" },
+    { user_id: "a", created_at: now2 - 299 * DAY, current_period_end: now2 - 100 * DAY, trial_end: null, status: "canceled", stripe_subscription_id: "sub_2" },
+    { user_id: "a", created_at: now2 - 50 * DAY, current_period_end: now2 + 10 * DAY, trial_end: now2 - 43 * DAY, status: "paid", stripe_subscription_id: "sub_3" },
+    { user_id: "b", created_at: now2 - 90 * DAY, current_period_end: now2 - 20 * DAY, trial_end: null, status: "canceled", stripe_subscription_id: "sub_4" },
+  ],
+  now2,
+)
+assert.deepEqual(hist.get("a"), { bestDays: 300, currentDays: 43 })
+assert.deepEqual(hist.get("b"), { bestDays: 70, currentDays: 0 })
+
+// 運営の一括: 今の契約者は今続いている日数（短くはしない）、全員の一番長い日数
+await db.execute("DELETE FROM subscription_loyalty")
+await db.execute("DELETE FROM subscriptions")
+await sub("201", "STANDARD", "paid", t0 + 20 * DAY)
+await db.execute("UPDATE subscriptions SET created_at = $1 WHERE user_id = '201'", [t0 - 100 * DAY])
+await sub("202", "LITE", "canceled", t0 - 30 * DAY)
+await db.execute("UPDATE subscriptions SET created_at = $1, is_disabled = TRUE WHERE user_id = '202'", [t0 - 400 * DAY])
+coreCalls.length = 0
+const dry = await L.backfillTenure({ db, core, now: t0, today: "d0", dryRun: true })
+assert.equal(dry.users, 2)
+assert.equal(dry.paying, 1)
+const done = await L.backfillTenure({ db, core, now: t0, today: "d0" })
+assert.equal(done.synced, 2)
+assert.equal((await row("201"))?.active_days, 100)
+assert.equal((await row("201"))?.best_days, 100)
+assert.equal((await row("202"))?.active_days, 0)
+assert.equal((await row("202"))?.best_days, 370)
+assert.equal(L.toLoyaltyStatus(await row("202")).nextBadge.days, 730)
 await d1.dispose()
 process.exit(0)
