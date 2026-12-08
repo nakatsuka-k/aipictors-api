@@ -84,11 +84,11 @@ assert.deepEqual(notified, [{ userId: "101", milestones: [2] }])
 await L.runLoyaltyJob({ db, core, notify, ...day(31) })
 assert.equal(frameCalls().length, 1)
 assert.equal(notified.length, 1)
-// 解約した人は 3 日以上切れたので 0 に戻る。休止中の人は 0 に戻らない
-assert.equal((await row("leaver"))?.active_days, 0)
+// 累計: 解約した人も 0 には戻らない（プランが無い日は数えないだけ）
+assert.equal((await row("leaver"))?.active_days, 2)
 assert.ok(Number((await row("pauser"))?.active_days) > 0)
 
-// 毎日のコイン: 2 か月目は +10%、0 に戻った人は上乗せなし
+// 毎日のコイン: 2 か月目は +10%、まだ 1 か月目の人は上乗せなし
 const granted = await grantDailyCoinsBatch({
   db,
   entries: [
@@ -114,8 +114,8 @@ const hist = L.computeTenureFromHistory(
   ],
   now2,
 )
-assert.deepEqual(hist.get("a"), { bestDays: 300, currentDays: 43 })
-assert.deepEqual(hist.get("b"), { bestDays: 70, currentDays: 0 })
+assert.deepEqual(hist.get("a"), { bestDays: 300, currentDays: 43, totalDays: 343 })
+assert.deepEqual(hist.get("b"), { bestDays: 70, currentDays: 0, totalDays: 70 })
 
 // 運営の一括: 今の契約者は今続いている日数（短くはしない）、全員の一番長い日数
 await db.execute("DELETE FROM subscription_loyalty")
@@ -132,7 +132,7 @@ const done = await L.backfillTenure({ db, core, now: t0, today: "d0" })
 assert.equal(done.synced, 2)
 assert.equal((await row("201"))?.active_days, 100)
 assert.equal((await row("201"))?.best_days, 100)
-assert.equal((await row("202"))?.active_days, 0)
+assert.equal((await row("202"))?.active_days, 370)
 assert.equal((await row("202"))?.best_days, 370)
 assert.equal(L.toLoyaltyStatus(await row("202")).nextBadge.days, 730)
 await d1.dispose()

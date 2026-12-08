@@ -115,7 +115,7 @@ export var buildCancelReminderEmail = (props) => {
     generated > 0 ? `<p>今の期間に作った画像は <b>${generated.toLocaleString("ja-JP")} 枚</b> でした。</p>` : "",
     `<p>終了後は、毎日もらえるフリーコインが ${daily} から 100 に減り、1回にまとめて生成できる枚数や広告なしなどの特典もなくなります。</p>`,
     `<p>続ける場合は、プランのページで「解約を取り消す」を押すだけで、今と同じ内容で続けられます。続けると、更新のたびに<b>継続ボーナス ${bonus} プレミアムコイン（期限なし）</b>もお届けします。</p>`,
-    "<p>また、続けた期間に応じて特典が増える<b>継続特典</b>があります（これまで続けてきた期間も数えます）。</p>" + LOYALTY_PERKS_HTML_JA + "<p>解約するとここまで続けた期間はリセットされます。1か月休止なら期間はそのまま残ります。</p>",
+    "<p>また、プランを使った期間（累計）に応じて特典が増える<b>継続特典</b>があります。</p>" + LOYALTY_PERKS_HTML_JA + "<p>期間は累計なので解約しても消えませんが、プランが無い間は特典が止まり、期間も増えません。</p>",
     canDowngrade
       ? "<p>料金を抑えたい場合は、<b>ライト（月額480円・毎日500コイン・広告なし）</b>に変えて続けることもできます。プランのページの「ライト（480円）で続ける」から変えられます。</p>"
       : "",
@@ -129,7 +129,7 @@ export var buildCancelReminderEmail = (props) => {
     generated > 0 ? `<p>You made <b>${generated.toLocaleString("en-US")} images</b> during this plan period.</p>` : "",
     `<p>After it ends, your daily free coins go from ${daily} down to 100, and you lose plan benefits such as generating several images per click and no ads.</p>`,
     `<p>To keep your plan, just press "Undo cancellation" on the plan page. If you continue, you also get a <b>renewal bonus of ${bonus} premium coins (no expiry)</b> every time the plan renews.</p>`,
-    "<p>We also have <b>loyalty perks</b> that grow the longer you stay (the time you have already stayed counts):</p>" + LOYALTY_PERKS_HTML_EN + "<p>Canceling resets the time you've stayed. Pausing for a month keeps it.</p>",
+    "<p>We also have <b>loyalty perks</b> that grow with your total time on the plan:</p>" + LOYALTY_PERKS_HTML_EN + "<p>Your total time isn't lost if you cancel, but perks stop and the count pauses while you have no plan.</p>",
     canDowngrade
       ? "<p>If you'd like to pay less, you can also switch to <b>Lite (¥480/month, 500 coins a day, no ads)</b> instead of leaving. Use \"Continue with Lite (480 JPY)\" on the plan page.</p>"
       : "",
@@ -241,7 +241,7 @@ export var buildLoyaltyLaunchEmail = (props) => {
     `<p><a href="${href}" style="display:inline-block;background:#d946ef;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">${label}</a></p>`;
   const japanese = [
     "<p>Aipictors をご利用いただきありがとうございます。</p>",
-    `<p>今日から、Aipictors+ を続けた期間に応じて特典が増える<b>継続特典</b>を始めました。今回のアップデートから数えるので、今続けている方も、ここから同じように特典が増えていきます。</p>`,
+    `<p>Aipictors+ を使った期間（累計）に応じて特典が増える<b>継続特典</b>を始めました。</p>`,
     LOYALTY_PERKS_HTML_JA,
     `<p>いまご利用中のプラン（${escapeHtml(plan)}）は、解約の手続きにより <b>${escapeHtml(endText)}</b> で終了する予定です。続ける場合は、プランのページで「解約を取り消す」を押すだけで、今と同じ内容のまま継続特典の対象になります。</p>`,
     button("https://www.aipictors.com/plus", "プランのページを開く"),

@@ -2,7 +2,7 @@
 //
 // - 数え方: 毎日 00:00 JST のジョブ（runDailyCoinJob の前）で、有料プラン（お試し中を除く）の人の active_days を 1 日 1 回足す。
 //   30 日ごとに「◯か月目」が 1 つ進む（年払いでも同じ数え方になるよう、更新日ではなく日数で数える）。
-// - リセット: プランが 3 日以上切れたら 0 に戻す。1 か月休止の間（再開の 20 日後まで）は数えないだけで、0 には戻さない。
+// - 累計: 解約しても 0 に戻さない（プランが無い日は数えないだけ。また入れば続きから数える）。
 // - 特典: 2 か月目 ヘッダー枠「継続の月桂樹」と毎日のコイン +10%、3 か月目 保護できる枚数 +50、
 //   6 か月目 毎日のコイン +20%（継続バッジ）、12 か月目 毎日のコイン +30%・ヘッダー枠「継続の金冠」
 
@@ -117,7 +117,7 @@ export const runLoyaltyJob = async (props: {
      ON CONFLICT (user_id) DO UPDATE SET
        active_days = CASE WHEN subscription_loyalty.last_counted_day = $2 THEN subscription_loyalty.active_days
                           ELSE subscription_loyalty.active_days + 1 END,
-       started_at = CASE WHEN subscription_loyalty.active_days = 0 THEN $1 ELSE subscription_loyalty.started_at END,
+       started_at = coalesce(subscription_loyalty.started_at, $1),
        best_days = max(subscription_loyalty.best_days, CASE WHEN subscription_loyalty.last_counted_day = $2 THEN subscription_loyalty.active_days
                           ELSE subscription_loyalty.active_days + 1 END),
        last_counted_day = $2,
@@ -125,18 +125,12 @@ export const runLoyaltyJob = async (props: {
        updated_at = $1`,
     [now, today],
   )
-  // 3 日以上プランが無い人は 0 に戻す（1 か月休止の間は戻さない）
-  await db.execute(
-    `UPDATE subscription_loyalty SET active_days = 0, started_at = NULL, updated_at = $1
-      WHERE active_days > 0 AND last_seen_at < $1 - $2
-        AND user_id NOT IN (SELECT user_id FROM subscription_pauses WHERE canceled_at IS NULL AND resumes_at > $1 - $3)`,
-    [now, LOYALTY_RESET_GRACE_SECONDS, LOYALTY_PAUSE_GRACE_SECONDS],
-  )
-  // 段階に届いた人へ特典（2 か月目・12 か月目のヘッダー枠）とお知らせ（1 段階 1 回。リセットしても同じ特典は 2 回付けない）
+  // 日数は累計（解約しても 0 に戻さない。プランが無い日は数えないだけ）
+  // 段階に届いた人へ特典（2 か月目・12 か月目のヘッダー枠）とお知らせ（1 段階 1 回）。今日プランがある人だけ
   const reachedRows = await db.query<{ user_id: string; active_days: number; notified_months: number }>(
     `SELECT user_id, active_days, notified_months FROM subscription_loyalty
-      WHERE active_days > $1 AND notified_months < 12 LIMIT 1000`,
-    [LOYALTY_DAYS_PER_MONTH],
+      WHERE active_days > $1 AND notified_months < 12 AND last_counted_day = $2 LIMIT 1000`,
+    [LOYALTY_DAYS_PER_MONTH, today],
   )
   let milestonesReached = 0
   let framesGranted = 0
@@ -216,7 +210,7 @@ export const computeTenureFromHistory = (
     list.push([Number(start), end])
     byUser.set(String(r.user_id), list)
   }
-  const result = new Map<string, { bestDays: number; currentDays: number }>()
+  const result = new Map<string, { bestDays: number; currentDays: number; totalDays: number }>()
   for (const [userId, list] of byUser) {
     list.sort((a, b) => a[0] - b[0])
     const merged: Array<[number, number]> = []
@@ -229,7 +223,8 @@ export const computeTenureFromHistory = (
     const bestDays = Math.max(...merged.map(([s, e]) => days(s, e)))
     const last = merged[merged.length - 1]
     const currentDays = last[1] >= now - LOYALTY_RESET_GRACE_SECONDS ? days(last[0], now) : 0
-    result.set(userId, { bestDays, currentDays })
+    const totalDays = merged.reduce((sum, [s, e]) => sum + days(s, e), 0)
+    result.set(userId, { bestDays, currentDays, totalDays })
   }
   return result
 }
@@ -281,15 +276,17 @@ export const backfillTenure = async (props: { db: Db; core: CoreDb | null; now: 
   )
   const tenure = computeTenureFromHistory(history, now)
   const paying = new Set((await db.query<{ user_id: string }>(payingUsersSql, [now])).map((r) => String(r.user_id)))
+  // 継続の日数は累計（これまで有料プランだった日の合計。今プランが無い人も、また入れば続きから数える）
   const entries = [...tenure].map(([userId, t]) => ({
     u: userId,
-    a: paying.has(userId) ? t.currentDays : 0,
-    b: t.bestDays,
+    a: t.totalDays,
+    b: t.totalDays,
+    p: paying.has(userId) ? 1 : 0,
   }))
   const summary = {
     users: entries.length,
-    paying: entries.filter((e) => e.a > 0).length,
-    byMonths: Object.fromEntries([2, 3, 6, 12].map((m) => [m, entries.filter((e) => toLoyaltyMonths(e.a) >= m).length])),
+    paying: entries.filter((e) => e.p === 1).length,
+    byMonths: Object.fromEntries([2, 3, 6, 12].map((m) => [m, entries.filter((e) => e.p === 1 && toLoyaltyMonths(e.a) >= m).length])),
     badges: Object.fromEntries(PLAN_TENURE_BADGE_DAYS.map((d) => [d, entries.filter((e) => Math.max(e.a, e.b) >= d).length])),
   }
   if (props.dryRun) return { dryRun: true, ...summary }
@@ -297,14 +294,15 @@ export const backfillTenure = async (props: { db: Db; core: CoreDb | null; now: 
     await db.execute(
       `INSERT INTO subscription_loyalty(user_id, active_days, best_days, started_at, last_counted_day, last_seen_at, updated_at)
          SELECT json_extract(value, '$.u'), json_extract(value, '$.a'), json_extract(value, '$.b'),
-                CASE WHEN json_extract(value, '$.a') > 0 THEN $2 - json_extract(value, '$.a') * 86400 END,
-                CASE WHEN json_extract(value, '$.a') > 0 THEN $3 END,
-                CASE WHEN json_extract(value, '$.a') > 0 THEN $2 END, $2
+                $2 - json_extract(value, '$.a') * 86400,
+                CASE WHEN json_extract(value, '$.p') = 1 THEN $3 END,
+                CASE WHEN json_extract(value, '$.p') = 1 THEN $2 END, $2
            FROM json_each($1) WHERE true
        ON CONFLICT (user_id) DO UPDATE SET
          active_days = max(subscription_loyalty.active_days, excluded.active_days),
          best_days = max(subscription_loyalty.best_days, excluded.best_days, excluded.active_days),
          started_at = CASE WHEN excluded.active_days > subscription_loyalty.active_days THEN excluded.started_at ELSE subscription_loyalty.started_at END,
+         last_counted_day = coalesce(excluded.last_counted_day, subscription_loyalty.last_counted_day),
          updated_at = $2`,
       [JSON.stringify(entries.slice(i, i + 200)), now, today],
     )
