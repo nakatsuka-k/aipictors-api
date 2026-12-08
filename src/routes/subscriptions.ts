@@ -169,7 +169,9 @@ subscriptionRoutes.post("/loyalty-backfill", async (c) => {
 subscriptionRoutes.get("/loyalty/:userId", async (c) => {
   const db = await getDb(c.env);
   const row = await getLoyaltyRow(db, c.req.param("userId")).catch(() => null);
-  return json({ error: null, data: toLoyaltyStatus(row) });
+  const current = await getCurrentSubscription(db, c.req.param("userId")).catch(() => null);
+  const plan = ["LITE", "STANDARD", "PREMIUM"].includes(String(current?.type)) ? current.type : null;
+  return json({ error: null, data: toLoyaltyStatus(row, plan) });
 });
 subscriptionRoutes.get("/current/:userId", async (c) => {
   const db = await getDb(c.env);
@@ -179,7 +181,9 @@ subscriptionRoutes.get("/current/:userId", async (c) => {
   }
   // 継続特典の「◯か月目」（aipictors-system が保護できる枚数に足す）
   const loyaltyRow = await getLoyaltyRow(db, c.req.param("userId")).catch(() => null);
-  const current = { ...current0, loyalty_months: toLoyaltyStatus(loyaltyRow).months };
+  // 継続特典の保護の追加（aipictors-system が保護できる枚数に足す）。loyalty_months は互換のため残す
+  const loyaltyStatus = toLoyaltyStatus(loyaltyRow);
+  const current = { ...current0, loyalty_months: loyaltyStatus.months, loyalty_protect_bonus: loyaltyStatus.protectBonus };
   const stripeSubscriptionId = getString(current, "stripe_subscription_id");
   // Stripe の自動更新の契約だけ Stripe に確かめる（自動更新なしのパス・アプリのストアは対象外）
   if (!isStripeSubscriptionId(stripeSubscriptionId) || !c.env.STRIPE_SECRET_KEY || !claimCurrentSubscriptionCheck(current)) {
@@ -188,7 +192,7 @@ subscriptionRoutes.get("/current/:userId", async (c) => {
   // 解約予定のときだけ、応答を待たせて確かめる（取り消しがすぐ見えるように）
   if (getString(current, "status") === "cancellation_requested") {
     const synced = await syncCurrentSubscriptionFromStripe(c.env.STRIPE_SECRET_KEY, db, current);
-    return json({ error: null, data: synced ? { ...synced, loyalty_months: current.loyalty_months } : synced });
+    return json({ error: null, data: synced ? { ...synced, loyalty_months: current.loyalty_months, loyalty_protect_bonus: current.loyalty_protect_bonus } : synced });
   }
   // それ以外は DB の値を返し、裏で確かめる（結果は次の取得から見える）
   c.executionCtx.waitUntil(syncCurrentSubscriptionFromStripe(c.env.STRIPE_SECRET_KEY, db, current));

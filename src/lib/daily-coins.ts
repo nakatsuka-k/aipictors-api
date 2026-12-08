@@ -9,7 +9,7 @@
 //   同時アクセスでも二重付与・二重失効にならない。
 // - 定期ジョブで発生した付与・失効のお知らせは coin_pending_events に貯め、次の ensure-initial-grant で 1 回だけ返す。
 
-import { getLoyaltyMonthsByUser, withLoyaltyCoinBonus } from "./loyalty-tenure"
+import { getLoyaltyCoinRatesByUser, withLoyaltyCoinBonus } from "./loyalty-tenure"
 
 export type CoinPlanType = "FREE" | "LITE" | "STANDARD" | "PREMIUM"
 
@@ -113,13 +113,13 @@ export const grantDailyCoinsBatch = async (props: {
   }
   const users = props.entries.map((e) => e.userId)
   const plans = props.entries.map((e) => e.planType)
-  // 継続特典: 有料プランを続けている人は毎日のコインを上乗せする（2 か月目 +10%・6 か月目 +20%・12 か月目 +30%）
+  // 継続特典: プランを使った累計に応じて毎日のコインを上乗せする（プランごとの段で、いちばん良い率。上限 +10%）
   const paidUsers = props.entries.filter((e) => e.planType !== "FREE").map((e) => e.userId)
-  const loyaltyMonths = await getLoyaltyMonthsByUser(props.db, paidUsers).catch(() => new Map<string, number>())
+  const loyaltyRates = await getLoyaltyCoinRatesByUser(props.db, paidUsers).catch(() => new Map<string, number>())
   const targets = props.entries.map((e) =>
     e.planType === "FREE"
       ? dailyFreeCoinsByPlan[e.planType]
-      : withLoyaltyCoinBonus(dailyFreeCoinsByPlan[e.planType], loyaltyMonths.get(String(e.userId)) ?? 0),
+      : withLoyaltyCoinBonus(dailyFreeCoinsByPlan[e.planType], loyaltyRates.get(String(e.userId)) ?? 0),
   )
   const input = JSON.stringify(props.entries.map((e, index) => ({ u: users[index], p: plans[index], t: targets[index] })))
   // 付与する量（pos）は「書く前の coin_grants」から計算するので、coin_grants の更新を最後にする（同じトランザクション内）

@@ -5,6 +5,7 @@ import { escapeHtml, formatJstDate } from "./subscription-cancellation-email"
 import { RENEWAL_BONUS_COINS } from "./loyalty"
 import { getStripe } from "./subscription-stripe"
 import { sanitizeLeaveDetails } from "./leave-survey"
+import { toLoyaltyPerks } from "./loyalty-tenure"
 
 /**
  * 解約を減らすための仕組み
@@ -73,27 +74,23 @@ var PLAN_NAME_EN = { LITE: "Lite", STANDARD: "Standard", PREMIUM: "Premium" };
 
 /** 継続特典の案内（lib/loyalty-tenure.ts と同じ段階。終わる 3 日前のメールと、始めたときのお知らせで使う） */
 export var LOYALTY_PERKS_HTML_JA = [
-  "<ul style=\"padding-left:20px;margin:8px 0\">",
-  "<li><b>2か月目</b>: 継続者だけのヘッダー枠「継続の月桂樹」・毎日のコイン <b>+5%</b></li>",
-  "<li><b>3か月目</b>: 保護できる生成画像 <b>+50枚</b></li>",
-  "<li><b>6か月目</b>: 毎日のコイン <b>+10%</b></li>",
-  "<li><b>12か月目</b>: 特別なヘッダー枠「継続の金冠」</li>",
-  "<li><b>18か月目</b>: 保護できる生成画像 <b>+100枚</b></li>",
-  "<li><b>24か月目</b>: ヘッダー枠「継続の星冠」</li>",
-  "<li><b>36か月目</b>: ヘッダー枠「継続の虹冠」・保護できる生成画像 <b>+150枚</b></li>",
-  "<li>使った期間（累計）で上がる<b>継続の実績バッジ</b>（1か月 ROOKIE → 3か月 REGULAR → 6か月 MASTER → 1年 LEGEND → 2年 GOD → 3年 MYTHIC → 4年 ETERNAL → 5年 INFINITY）</li>",
+  "<p style=\"margin:8px 0 4px\">プランごとに、使った期間の累計で特典が増えます（上のプランの期間は下のプランにも数えます。いくつかの段に届いているときは、いちばん良い特典が効きます）。</p>",
+  "<ul style=\"padding-left:20px;margin:4px 0\">",
+  "<li><b>ライト</b>: 3か月 保護+30枚 / 6か月 毎日のコイン+5% / 18か月 保護+50枚 / 36か月 保護+80枚</li>",
+  "<li><b>スタンダード</b>: 2か月 コイン+5% / 3か月 保護+50枚 / 6か月 コイン+10% / 18か月 保護+100枚 / 36か月 保護+150枚</li>",
+  "<li><b>プレミアム</b>: 2か月 コイン+5% / 3か月 コイン+10%・保護+100枚 / 6か月 保護+150枚 / 12か月 保護+200枚 / 18か月 保護+250枚 / 36か月 保護+300枚</li>",
+  "<li><b>ヘッダー枠</b>（どのプランでも）: 2か月「継続の月桂樹」/ 12か月「継続の金冠」/ 24か月「継続の星冠」/ 36か月「継続の虹冠」</li>",
+  "<li><b>継続の実績バッジ</b>: Aipictors+・スタンダード・プレミアムの 3 種類が、それぞれ ROOKIE（1か月）〜 INFINITY（5年）までランクアップ</li>",
   "</ul>"
 ].join("");
 export var LOYALTY_PERKS_HTML_EN = [
-  "<ul style=\"padding-left:20px;margin:8px 0\">",
-  "<li><b>Month 2</b>: a members-only header frame and <b>+5%</b> daily coins</li>",
-  "<li><b>Month 3</b>: <b>+50</b> protected images</li>",
-  "<li><b>Month 6</b>: <b>+10%</b> daily coins</li>",
-  "<li><b>Month 12</b>: a special header frame</li>",
-  "<li><b>Month 18</b>: <b>+100</b> protected images</li>",
-  "<li><b>Month 24</b>: another special header frame</li>",
-  "<li><b>Month 36</b>: a rainbow header frame and <b>+150</b> protected images</li>",
-  "<li>A <b>loyalty badge</b> that ranks up with your total time (ROOKIE → REGULAR → MASTER → LEGEND → GOD → MYTHIC → ETERNAL → INFINITY)</li>",
+  "<p style=\"margin:8px 0 4px\">Perks grow with your total time on each plan (time on a higher plan also counts for lower plans; if you qualify on several plans, the best perk applies).</p>",
+  "<ul style=\"padding-left:20px;margin:4px 0\">",
+  "<li><b>Lite</b>: 3 mo +30 protected images / 6 mo +5% daily coins / 18 mo +50 / 36 mo +80</li>",
+  "<li><b>Standard</b>: 2 mo +5% coins / 3 mo +50 protected / 6 mo +10% coins / 18 mo +100 / 36 mo +150</li>",
+  "<li><b>Premium</b>: 2 mo +5% coins / 3 mo +10% coins & +100 protected / 6 mo +150 / 12 mo +200 / 18 mo +250 / 36 mo +300</li>",
+  "<li><b>Header frames</b> (any plan): months 2, 12, 24 and 36</li>",
+  "<li><b>Loyalty badges</b>: Aipictors+, Standard and Premium series, each from ROOKIE (1 month) to INFINITY (5 years)</li>",
   "</ul>"
 ].join("");
 
@@ -335,39 +332,44 @@ export var sendLoyaltyLaunchNotices = async (env, db, getStripeCustomerEmail, pr
   return { sent, candidates: rows.length };
 };
 
-var LOYALTY_MILESTONE_TEXT = {
-  2: { ja: "ヘッダー枠「継続の月桂樹」が届き、毎日のコインが +5% になりました", en: "you received the \"Laurel of Loyalty\" header frame, and your daily coins are now +5%" },
-  3: { ja: "保護できる生成画像が +50 枚になりました", en: "you can now protect 50 more generated images" },
-  6: { ja: "毎日のコインが +10% になりました", en: "your daily coins are now +10%" },
-  12: { ja: "ヘッダー枠「継続の金冠」が届きました", en: "you received the \"Crown of Loyalty\" header frame" },
-  18: { ja: "保護できる生成画像が +100 枚になりました", en: "you can now protect 100 more generated images" },
-  24: { ja: "ヘッダー枠「継続の星冠」が届きました", en: "you received the \"Star Crown of Loyalty\" header frame" },
-  36: { ja: "ヘッダー枠「継続の虹冠」が届き、保護できる生成画像が +150 枚になりました", en: "you received the \"Rainbow Crown of Loyalty\" header frame, and you can now protect 150 more images" }
-};
+var LOYALTY_PLAN_JA = { LITE: "ライト", STANDARD: "スタンダード", PREMIUM: "プレミアム" };
+var LOYALTY_PLAN_EN = { LITE: "Lite", STANDARD: "Standard", PREMIUM: "Premium" };
+var LOYALTY_FRAME_NAMES = { 2: ["継続の月桂樹", "Laurel of Loyalty"], 12: ["継続の金冠", "Crown of Loyalty"], 24: ["継続の星冠", "Star Crown of Loyalty"], 36: ["継続の虹冠", "Rainbow Crown of Loyalty"] };
 
-/** 継続特典の段階に届いたお知らせ（1 段階 1 回。lib/loyalty-tenure.ts の runLoyaltyJob から） */
+/** 継続特典の段に届いたお知らせ（1 段 1 回。lib/loyalty-tenure.ts の runLoyaltyJob から） */
 export var buildLoyaltyMilestoneEmail = (props) => {
-  const top = props.milestones[props.milestones.length - 1];
-  const items = props.milestones.map((m) => LOYALTY_MILESTONE_TEXT[m]).filter(Boolean);
+  const perks = toLoyaltyPerks(props.days);
+  const labelsJa = props.reached.map((x) => `${LOYALTY_PLAN_JA[x.plan]} ${x.months}か月目`);
+  const labelsEn = props.reached.map((x) => `${LOYALTY_PLAN_EN[x.plan]} month ${x.months}`);
+  const frames = props.reached.filter((x) => x.plan === "LITE" && LOYALTY_FRAME_NAMES[x.months]).map((x) => LOYALTY_FRAME_NAMES[x.months]);
+  const coin = Math.round(perks.coinBonusRate * 100);
   const button = (href, label) =>
     `<p><a href="${href}" style="display:inline-block;background:#d946ef;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">${label}</a></p>`;
   const japanese = [
-    "<p>いつも Aipictors+ を続けていただき、ありがとうございます。</p>",
-    `<p>継続 <b>${top}か月目</b> になりました。継続特典として、${items.map((x) => escapeHtml(x.ja)).join("。また、")}。</p>`,
-    props.milestones.some((m) => m === 2 || m === 12 || m === 24 || m === 36) ? "<p>ヘッダー枠は、プロフィールの設定の「ヘッダー枠」から着けられます。</p>" : "",
-    button("https://www.aipictors.com/settings/profile", "プロフィールの設定を開く"),
-    "<p>これからの特典は、プランのページで確認できます。</p>",
+    "<p>いつも Aipictors+ をご利用いただき、ありがとうございます。</p>",
+    `<p>継続特典の <b>${escapeHtml(labelsJa.join("・"))}</b> に届きました。</p>`,
+    "<ul style=\"padding-left:20px;margin:8px 0\">",
+    frames.map((f) => `<li>ヘッダー枠「${escapeHtml(f[0])}」が届きました（プロフィールの設定の「ヘッダー枠」から着けられます）</li>`).join(""),
+    coin > 0 ? `<li>毎日のコイン: <b>+${coin}%</b></li>` : "",
+    perks.protectBonus > 0 ? `<li>保護できる生成画像: <b>+${perks.protectBonus}枚</b></li>` : "",
+    "</ul>",
+    button("https://www.aipictors.com/plus", "プランのページで特典を見る"),
     props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">このようなお知らせを受け取らない</a></p>` : ""
   ];
   const english = [
-    "<p>Thank you for staying with Aipictors+.</p>",
-    `<p>You've reached <b>month ${top}</b>. As a loyalty perk, ${items.map((x) => escapeHtml(x.en)).join("; ")}.</p>`,
-    button("https://www.aipictors.com/en/settings/profile", "Open profile settings"),
+    "<p>Thank you for using Aipictors+.</p>",
+    `<p>You've reached <b>${escapeHtml(labelsEn.join(", "))}</b> of the loyalty perks.</p>`,
+    "<ul style=\"padding-left:20px;margin:8px 0\">",
+    frames.map((f) => `<li>You received the "${escapeHtml(f[1])}" header frame</li>`).join(""),
+    coin > 0 ? `<li>Daily coins: <b>+${coin}%</b></li>` : "",
+    perks.protectBonus > 0 ? `<li>Protected images: <b>+${perks.protectBonus}</b></li>` : "",
+    "</ul>",
+    button("https://www.aipictors.com/en/plus", "See your perks"),
     props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">Stop receiving emails like this</a></p>` : ""
   ];
   const body = props.locale === "en" ? english : props.locale === "ja" ? japanese : [...japanese, '<hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0">', ...english];
-  const subjectJa = `【Aipictors】継続${top}か月目の特典が届きました`;
-  const subjectEn = `[Aipictors] Your month-${top} loyalty perk is here`;
+  const subjectJa = "【Aipictors】継続特典の新しい段に届きました";
+  const subjectEn = "[Aipictors] You've unlocked new loyalty perks";
   return {
     subject: props.locale === "en" ? subjectEn : props.locale === "ja" ? subjectJa : `${subjectJa} / ${subjectEn}`,
     html: ['<div style="font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;line-height:1.8;color:#111827">', ...body, "</div>"].join("")
@@ -391,7 +393,7 @@ export var sendLoyaltyMilestoneEmail = async (env, db, getStripeCustomerEmail, p
   if (!email) return false;
   const secret = env.INTERNAL_API_TOKEN ?? env.AIPICTORS_API_INTERNAL_TOKEN;
   const optout = secret ? await unsubscribeUrl(secret, String(props.userId)) : null;
-  const message = buildLoyaltyMilestoneEmail({ milestones: props.milestones, locale: stripeSubscription?.metadata?.locale ?? null, optout });
+  const message = buildLoyaltyMilestoneEmail({ reached: props.reached, days: props.days, locale: stripeSubscription?.metadata?.locale ?? null, optout });
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
