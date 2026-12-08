@@ -74,15 +74,15 @@ var PLAN_NAME_EN = { LITE: "Lite", STANDARD: "Standard", PREMIUM: "Premium" };
 /** 継続特典の案内（lib/loyalty-tenure.ts と同じ段階。終わる 3 日前のメールと、始めたときのお知らせで使う） */
 export var LOYALTY_PERKS_HTML_JA = [
   "<ul style=\"padding-left:20px;margin:8px 0\">",
-  "<li><b>2か月目</b>: 継続者だけのアイコン枠「七彩の蓮華」・毎日のコイン <b>+10%</b></li>",
+  "<li><b>2か月目</b>: 継続者だけのヘッダー枠「継続の月桂樹」・毎日のコイン <b>+10%</b></li>",
   "<li><b>3か月目</b>: 保護できる生成画像 <b>+50枚</b></li>",
   "<li><b>6か月目</b>: 継続バッジ・毎日のコイン <b>+20%</b></li>",
-  "<li><b>12か月目</b>: 特別なヘッダー枠・毎日のコイン <b>+30%</b></li>",
+  "<li><b>12か月目</b>: 特別なヘッダー枠「継続の金冠」・毎日のコイン <b>+30%</b></li>",
   "</ul>"
 ].join("");
 export var LOYALTY_PERKS_HTML_EN = [
   "<ul style=\"padding-left:20px;margin:8px 0\">",
-  "<li><b>Month 2</b>: a members-only icon frame and <b>+10%</b> daily coins</li>",
+  "<li><b>Month 2</b>: a members-only header frame and <b>+10%</b> daily coins</li>",
   "<li><b>Month 3</b>: <b>+50</b> protected images</li>",
   "<li><b>Month 6</b>: a loyalty badge and <b>+20%</b> daily coins</li>",
   "<li><b>Month 12</b>: a special header frame and <b>+30%</b> daily coins</li>",
@@ -325,4 +325,72 @@ export var sendLoyaltyLaunchNotices = async (env, db, getStripeCustomerEmail, pr
     sent += 1;
   }
   return { sent, candidates: rows.length };
+};
+
+var LOYALTY_MILESTONE_TEXT = {
+  2: { ja: "ヘッダー枠「継続の月桂樹」が届き、毎日のコインが +10% になりました", en: "you received the \"Laurel of Loyalty\" header frame, and your daily coins are now +10%" },
+  3: { ja: "保護できる生成画像が +50 枚になりました", en: "you can now protect 50 more generated images" },
+  6: { ja: "毎日のコインが +20% になりました", en: "your daily coins are now +20%" },
+  12: { ja: "ヘッダー枠「継続の金冠」が届き、毎日のコインが +30% になりました", en: "you received the \"Crown of Loyalty\" header frame, and your daily coins are now +30%" }
+};
+
+/** 継続特典の段階に届いたお知らせ（1 段階 1 回。lib/loyalty-tenure.ts の runLoyaltyJob から） */
+export var buildLoyaltyMilestoneEmail = (props) => {
+  const top = props.milestones[props.milestones.length - 1];
+  const items = props.milestones.map((m) => LOYALTY_MILESTONE_TEXT[m]).filter(Boolean);
+  const button = (href, label) =>
+    `<p><a href="${href}" style="display:inline-block;background:#d946ef;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">${label}</a></p>`;
+  const japanese = [
+    "<p>いつも Aipictors+ を続けていただき、ありがとうございます。</p>",
+    `<p>継続 <b>${top}か月目</b> になりました。継続特典として、${items.map((x) => escapeHtml(x.ja)).join("。また、")}。</p>`,
+    props.milestones.some((m) => m === 2 || m === 12) ? "<p>ヘッダー枠は、プロフィールの設定の「ヘッダー枠」から着けられます。</p>" : "",
+    button("https://www.aipictors.com/settings/profile", "プロフィールの設定を開く"),
+    "<p>これからの特典は、プランのページで確認できます。</p>",
+    props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">このようなお知らせを受け取らない</a></p>` : ""
+  ];
+  const english = [
+    "<p>Thank you for staying with Aipictors+.</p>",
+    `<p>You've reached <b>month ${top}</b>. As a loyalty perk, ${items.map((x) => escapeHtml(x.en)).join("; ")}.</p>`,
+    button("https://www.aipictors.com/en/settings/profile", "Open profile settings"),
+    props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">Stop receiving emails like this</a></p>` : ""
+  ];
+  const body = props.locale === "en" ? english : props.locale === "ja" ? japanese : [...japanese, '<hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0">', ...english];
+  const subjectJa = `【Aipictors】継続${top}か月目の特典が届きました`;
+  const subjectEn = `[Aipictors] Your month-${top} loyalty perk is here`;
+  return {
+    subject: props.locale === "en" ? subjectEn : props.locale === "ja" ? subjectJa : `${subjectJa} / ${subjectEn}`,
+    html: ['<div style="font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;line-height:1.8;color:#111827">', ...body, "</div>"].join("")
+  };
+};
+
+export var sendLoyaltyMilestoneEmail = async (env, db, getStripeCustomerEmail, props) => {
+  if (!env.RESEND_API_KEY || !env.STRIPE_SECRET_KEY) return false;
+  const optedOut = await db.queryOne("SELECT 1 AS x FROM email_optouts WHERE user_id = $1", [props.userId]);
+  if (optedOut) return false;
+  const row = await db.queryOne(
+    `SELECT stripe_subscription_id FROM subscriptions
+      WHERE user_id = $1 AND is_disabled = FALSE AND stripe_subscription_id LIKE 'sub_%'
+      ORDER BY current_period_end DESC LIMIT 1`,
+    [props.userId]
+  );
+  if (!row) return false;
+  const stripeSubscription = await getStripe(env.STRIPE_SECRET_KEY, `/subscriptions/${row.stripe_subscription_id}`).catch(() => null);
+  const customerId = typeof stripeSubscription?.customer === "string" ? stripeSubscription.customer : null;
+  const email = await getStripeCustomerEmail(env.STRIPE_SECRET_KEY, customerId, row.stripe_subscription_id).catch(() => null);
+  if (!email) return false;
+  const secret = env.INTERNAL_API_TOKEN ?? env.AIPICTORS_API_INTERNAL_TOKEN;
+  const optout = secret ? await unsubscribeUrl(secret, String(props.userId)) : null;
+  const message = buildLoyaltyMilestoneEmail({ milestones: props.milestones, locale: stripeSubscription?.metadata?.locale ?? null, optout });
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: `Aipictors <${env.RESEND_FROM_EMAIL ?? "noreply@info.aipictors.com"}>`,
+      to: [email],
+      subject: message.subject,
+      html: message.html,
+      headers: optout ? { "List-Unsubscribe": `<${optout}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : undefined
+    })
+  });
+  return response.ok;
 };

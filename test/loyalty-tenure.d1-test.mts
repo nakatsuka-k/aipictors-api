@@ -28,6 +28,11 @@ const core = {
     coreCalls.push(s)
   },
 }
+const notified: unknown[] = []
+const notify = async (input: unknown) => {
+  notified.push(input)
+  return true
+}
 const row = async (u: string) => db.queryOne("SELECT * FROM subscription_loyalty WHERE user_id = $1", [u])
 
 // 純粋な計算
@@ -43,6 +48,9 @@ assert.equal(L.withLoyaltyCoinBonus(2000, 12), 2600)
 assert.equal(L.loyaltyProtectBonus(2), 0)
 assert.equal(L.loyaltyProtectBonus(3), 50)
 assert.deepEqual(L.toLoyaltyStatus({ active_days: 1 }).next, { months: 2, perk: "frame", daysLeft: 30 })
+const mail = (await import(`${API}/lib/retention.ts`)).buildLoyaltyMilestoneEmail({ milestones: [2], locale: "ja", optout: null })
+assert.match(mail.subject, /継続2か月目/)
+assert.match(mail.html, /継続の月桂樹/)
 
 await sub("101", "STANDARD", "paid", t0 + 400 * DAY)
 await sub("trial", "LITE", "trialing", t0 + 400 * DAY)
@@ -63,11 +71,16 @@ await db.execute(
    VALUES ('pauser', 'sub_pauser', 'LITE', $1, $2, 'not_using', $1)`,
   [t0 + 2 * DAY, t0 + 16 * DAY],
 )
-for (let n = 1; n <= 30; n++) await L.runLoyaltyJob({ db, core, ...day(n) })
-// 31 日目 = 2 か月目。アイコン枠を 1 回だけ付ける
+for (let n = 1; n <= 30; n++) await L.runLoyaltyJob({ db, core, notify, ...day(n) })
+// 31 日目 = 2 か月目。ヘッダー枠を 1 回だけ付けてお知らせ
 assert.equal((await row("101"))?.active_days, 31)
-assert.ok((await row("101"))?.frame_granted_at)
+assert.equal((await row("101"))?.notified_months, 2)
 assert.equal(coreCalls.length, 1)
+assert.equal((coreCalls[0][0] as { v: unknown[] }).v[1], "header:loyalty-laurel")
+assert.deepEqual(notified, [{ userId: "101", milestones: [2] }])
+await L.runLoyaltyJob({ db, core, notify, ...day(31) })
+assert.equal(coreCalls.length, 1)
+assert.equal(notified.length, 1)
 // 解約した人は 3 日以上切れたので 0 に戻る。休止中の人は 0 に戻らない
 assert.equal((await row("leaver"))?.active_days, 0)
 assert.ok(Number((await row("pauser"))?.active_days) > 0)
@@ -79,7 +92,7 @@ const granted = await grantDailyCoinsBatch({
     { userId: "101", planType: "STANDARD" },
     { userId: "leaver", planType: "LITE" },
   ],
-  now: t0 + 31 * DAY,
+  now: t0 + 32 * DAY,
   source: "test",
   recordPendingEvents: false,
 })

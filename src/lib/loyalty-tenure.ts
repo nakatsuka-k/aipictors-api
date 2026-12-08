@@ -3,8 +3,8 @@
 // - 数え方: 毎日 00:00 JST のジョブ（runDailyCoinJob の前）で、有料プラン（お試し中を除く）の人の active_days を 1 日 1 回足す。
 //   30 日ごとに「◯か月目」が 1 つ進む（年払いでも同じ数え方になるよう、更新日ではなく日数で数える）。
 // - リセット: プランが 3 日以上切れたら 0 に戻す。1 か月休止の間（再開の 20 日後まで）は数えないだけで、0 には戻さない。
-// - 特典: 2 か月目 アイコン枠「七彩の蓮華」と毎日のコイン +10%、3 か月目 保護できる枚数 +50、
-//   6 か月目 毎日のコイン +20%（継続バッジ）、12 か月目 毎日のコイン +30%（特別なヘッダー枠）
+// - 特典: 2 か月目 ヘッダー枠「継続の月桂樹」と毎日のコイン +10%、3 か月目 保護できる枚数 +50、
+//   6 か月目 毎日のコイン +20%（継続バッジ）、12 か月目 毎日のコイン +30%・ヘッダー枠「継続の金冠」
 
 type Db = {
   query<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<T[]>
@@ -20,9 +20,11 @@ type CoreDb = {
 export const LOYALTY_DAYS_PER_MONTH = 30
 export const LOYALTY_RESET_GRACE_SECONDS = 3 * 24 * 3600
 export const LOYALTY_PAUSE_GRACE_SECONDS = 20 * 24 * 3600
-/** 2 か月目に付けるアイコン枠（ガチャには入っていない枠） */
-export const LOYALTY_FRAME_SLUG = "gacha-ur-lotus"
-export const LOYALTY_FRAME_PRIZE_ID = `icon:${LOYALTY_FRAME_SLUG}`
+/** 段階で付けるヘッダー枠（ガチャ・交換には入っていない枠。aipictors の scripts/header-frames の loyalty-*） */
+export const LOYALTY_HEADER_FRAMES: Record<number, string> = {
+  2: "header:loyalty-laurel",
+  12: "header:loyalty-crown",
+}
 
 export type LoyaltyMilestone = { months: number; coinBonusRate: number; protectBonus: number; perk: string }
 
@@ -50,7 +52,7 @@ export const withLoyaltyCoinBonus = (base: number, months: number) =>
   base + Math.floor(base * loyaltyCoinBonusRate(months))
 
 /** 画面に出す継続の状態 */
-export const toLoyaltyStatus = (row: { active_days?: unknown; started_at?: unknown; frame_granted_at?: unknown } | null) => {
+export const toLoyaltyStatus = (row: { active_days?: unknown; started_at?: unknown; notified_months?: unknown } | null) => {
   const activeDays = Number(row?.active_days ?? 0)
   const months = toLoyaltyMonths(activeDays)
   const next = LOYALTY_MILESTONES.find((m) => m.months > months) ?? null
@@ -60,14 +62,14 @@ export const toLoyaltyStatus = (row: { active_days?: unknown; started_at?: unkno
     startedAt: row?.started_at == null ? null : Number(row.started_at),
     coinBonusRate: loyaltyCoinBonusRate(months),
     protectBonus: loyaltyProtectBonus(months),
-    frameGranted: row?.frame_granted_at != null,
+    frameGranted: Number(row?.notified_months ?? 0) >= 2,
     next: next === null ? null : { months: next.months, perk: next.perk, daysLeft: (next.months - 1) * LOYALTY_DAYS_PER_MONTH + 1 - activeDays },
   }
 }
 
 export const getLoyaltyRow = (db: Db, userId: string) =>
-  db.queryOne<{ active_days: number; started_at: number | null; frame_granted_at: number | null }>(
-    "SELECT active_days, started_at, frame_granted_at FROM subscription_loyalty WHERE user_id = $1",
+  db.queryOne<{ active_days: number; started_at: number | null; notified_months: number }>(
+    "SELECT active_days, started_at, notified_months FROM subscription_loyalty WHERE user_id = $1",
     [String(userId)],
   )
 
@@ -95,7 +97,14 @@ const payingUsersSql = `
 /**
  * 1 日 1 回: 有料プランの人の日数を足し、切れた人を 0 に戻し、2 か月目に届いた人へアイコン枠を付ける（何度実行しても同じ日には 1 回だけ）
  */
-export const runLoyaltyJob = async (props: { db: Db; core: CoreDb | null; now: number; today: string }) => {
+export const runLoyaltyJob = async (props: {
+  db: Db
+  core: CoreDb | null
+  now: number
+  today: string
+  /** 段階に届いた人へのお知らせ（メール）。送れたら true */
+  notify?: (input: { userId: string; milestones: number[] }) => Promise<boolean>
+}) => {
   const { db, now, today } = props
   // 数える（新しい人は 1 日目、0 に戻っていた人は始め直し）
   await db.execute(
@@ -117,40 +126,47 @@ export const runLoyaltyJob = async (props: { db: Db; core: CoreDb | null; now: n
         AND user_id NOT IN (SELECT user_id FROM subscription_pauses WHERE canceled_at IS NULL AND resumes_at > $1 - $3)`,
     [now, LOYALTY_RESET_GRACE_SECONDS, LOYALTY_PAUSE_GRACE_SECONDS],
   )
-  // 2 か月目（31 日目）に届いた人へアイコン枠
-  const frameTargets = await db.query<{ user_id: string }>(
-    `SELECT user_id FROM subscription_loyalty
-      WHERE frame_granted_at IS NULL AND active_days > $1 LIMIT 500`,
+  // 段階に届いた人へ特典（2 か月目・12 か月目のヘッダー枠）とお知らせ（1 段階 1 回。リセットしても同じ特典は 2 回付けない）
+  const reachedRows = await db.query<{ user_id: string; active_days: number; notified_months: number }>(
+    `SELECT user_id, active_days, notified_months FROM subscription_loyalty
+      WHERE active_days > $1 AND notified_months < 12 LIMIT 1000`,
     [LOYALTY_DAYS_PER_MONTH],
   )
+  let milestonesReached = 0
   let framesGranted = 0
-  if (props.core && frameTargets.length > 0) {
-    const at = new Date(now * 1000).toISOString()
-    for (const t of frameTargets) {
-      const userId = Number(t.user_id)
-      if (!Number.isFinite(userId)) continue
-      await props.core.batch([
-        props.core
-          .prepare(
-            `INSERT INTO user_avatar_frame_purchases(user_id, frame_id, price_coins, status, created_at, updated_at)
-             SELECT ?1, id, 0, 'DONE', ?2, ?2 FROM user_avatar_frames WHERE slug = ?3
-             ON CONFLICT(user_id, frame_id) DO UPDATE SET status = 'DONE', updated_at = excluded.updated_at`,
-          )
-          .bind(userId, at, LOYALTY_FRAME_SLUG),
-        props.core
-          .prepare(
-            `INSERT INTO gacha_user_items(user_id, prize_id, count, first_source, created_at, updated_at)
-             VALUES (?1, ?2, 1, 'LOYALTY', ?3, ?3) ON CONFLICT(user_id, prize_id) DO NOTHING`,
-          )
-          .bind(userId, LOYALTY_FRAME_PRIZE_ID, at),
-      ])
-      await db.execute("UPDATE subscription_loyalty SET frame_granted_at = $1 WHERE user_id = $2", [now, t.user_id])
-      framesGranted++
+  let mailsSent = 0
+  for (const r of reachedRows) {
+    const months = toLoyaltyMonths(Number(r.active_days))
+    const fresh = LOYALTY_MILESTONES.filter((m) => m.months <= months && m.months > Number(r.notified_months ?? 0))
+    if (fresh.length === 0) continue
+    const userId = Number(r.user_id)
+    const frames = fresh.map((m) => LOYALTY_HEADER_FRAMES[m.months]).filter(Boolean)
+    if (frames.length > 0) {
+      if (!props.core || !Number.isFinite(userId)) continue
+      const at = new Date(now * 1000).toISOString()
+      await props.core.batch(
+        frames.map((prizeId) =>
+          props.core!
+            .prepare(
+              `INSERT INTO gacha_user_items(user_id, prize_id, count, first_source, created_at, updated_at)
+               VALUES (?1, ?2, 1, 'LOYALTY', ?3, ?3) ON CONFLICT(user_id, prize_id) DO NOTHING`,
+            )
+            .bind(userId, prizeId, at),
+        ),
+      )
+      framesGranted += frames.length
+    }
+    const top = fresh[fresh.length - 1]
+    await db.execute("UPDATE subscription_loyalty SET notified_months = $1, updated_at = $2 WHERE user_id = $3", [top.months, now, r.user_id])
+    milestonesReached++
+    if (props.notify) {
+      const ok = await props.notify({ userId: String(r.user_id), milestones: fresh.map((m) => m.months) }).catch(() => false)
+      if (ok) mailsSent++
     }
   }
   const counted = await db.queryOne<{ n: number }>(
     "SELECT count(*) AS n FROM subscription_loyalty WHERE last_counted_day = $1",
     [today],
   )
-  return { counted: Number(counted?.n ?? 0), framesGranted }
+  return { counted: Number(counted?.n ?? 0), milestonesReached, framesGranted, mailsSent }
 }

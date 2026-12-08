@@ -4,7 +4,7 @@ import { purgeOldGenerationQueues, runGenerationRetention } from "./lib/generati
 import { app } from "./app"
 import { fillRecommendedSettings } from "./lib/user-model-recommendations";
 import { jstDateKey, runDailyCoinJob } from "./lib/daily-coins"
-import { sendCancelReminders } from "./lib/retention"
+import { sendCancelReminders, sendLoyaltyMilestoneEmail } from "./lib/retention"
 import { sendPaymentFailedNotices } from "./lib/payment-failed-notice"
 import { sendNewSubscriberNudges } from "./lib/new-subscriber-nudge"
 import { getDb, getGenlogDb, getNow } from "./lib/db"
@@ -206,7 +206,13 @@ const scheduled = async (controller: ScheduledController, env: any, ctx: Executi
         return;
       }
       // 継続特典の日数を先に数える（同じ日の 00:30 の回では足さない）。そのあとの毎日のコインに上乗せが効く
-      const loyalty = await runLoyaltyJob({ db, core: env.SYSTEM_CORE ?? null, now: getNow(), today: jstDateKey(getNow()) }).catch((error) => {
+      const loyalty = await runLoyaltyJob({
+        db,
+        core: env.SYSTEM_CORE ?? null,
+        now: getNow(),
+        today: jstDateKey(getNow()),
+        notify: (input) => sendLoyaltyMilestoneEmail(env, db, getStripeCustomerEmail, input),
+      }).catch((error) => {
         console.log(JSON.stringify({ event: "loyalty.job_failed", message: String(error?.message ?? error) }));
         return null;
       });
