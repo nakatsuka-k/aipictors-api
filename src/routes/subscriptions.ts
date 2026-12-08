@@ -6,7 +6,8 @@ import { getDb } from "../lib/db"
 import { json } from "../lib/json"
 import { getArray, getNumber, getRecord, getString } from "../lib/record-fields"
 import { getPlanAmount, getPricingSettings } from "../lib/pricing"
-import { saveCancelReason } from "../lib/retention"
+import { saveCancelReason, sendLoyaltyLaunchNotices } from "../lib/retention"
+import { getLoyaltyRow, toLoyaltyStatus } from "../lib/loyalty-tenure"
 import { isPrepaidSubscriptionId, isStripeSubscriptionId } from "../lib/prepaid-pass"
 import { getActivePause, pauseSubscription, toPauseResponse, unpauseSubscription } from "../lib/subscription-pause"
 import { applyStandardUpgradeOffer, getStandardUpgradeCouponId, getStandardUpgradeOffer, markStandardUpgradeOfferUsed } from "../lib/standard-upgrade-offer"
@@ -150,12 +151,27 @@ subscriptionRoutes.post("/cancel-reason", async (c) => {
   });
   return json({ error: null, data: { ok: true } });
 });
+// 継続特典を始めたお知らせを解約予約中の人へ（運営が 1 回呼ぶ。同じ契約には 2 回送らない。?dryRun=1 で宛先の数と文面だけ）
+subscriptionRoutes.post("/loyalty-launch-notice", async (c) => {
+  const db = await getDb(c.env);
+  const result = await sendLoyaltyLaunchNotices(c.env, db, getStripeCustomerEmail, { dryRun: c.req.query("dryRun") === "1" });
+  return json({ error: null, data: result });
+});
+// 継続特典の状態（プランのページ・解約の画面・保護できる枚数の表示に使う）
+subscriptionRoutes.get("/loyalty/:userId", async (c) => {
+  const db = await getDb(c.env);
+  const row = await getLoyaltyRow(db, c.req.param("userId")).catch(() => null);
+  return json({ error: null, data: toLoyaltyStatus(row) });
+});
 subscriptionRoutes.get("/current/:userId", async (c) => {
   const db = await getDb(c.env);
-  const current = await getCurrentSubscription(db, c.req.param("userId"));
-  if (!current) {
+  const current0 = await getCurrentSubscription(db, c.req.param("userId"));
+  if (!current0) {
     return json({ error: null, data: null });
   }
+  // 継続特典の「◯か月目」（aipictors-system が保護できる枚数に足す）
+  const loyaltyRow = await getLoyaltyRow(db, c.req.param("userId")).catch(() => null);
+  const current = { ...current0, loyalty_months: toLoyaltyStatus(loyaltyRow).months };
   const stripeSubscriptionId = getString(current, "stripe_subscription_id");
   // Stripe の自動更新の契約だけ Stripe に確かめる（自動更新なしのパス・アプリのストアは対象外）
   if (!isStripeSubscriptionId(stripeSubscriptionId) || !c.env.STRIPE_SECRET_KEY || !claimCurrentSubscriptionCheck(current)) {
@@ -163,7 +179,8 @@ subscriptionRoutes.get("/current/:userId", async (c) => {
   }
   // 解約予定のときだけ、応答を待たせて確かめる（取り消しがすぐ見えるように）
   if (getString(current, "status") === "cancellation_requested") {
-    return json({ error: null, data: await syncCurrentSubscriptionFromStripe(c.env.STRIPE_SECRET_KEY, db, current) });
+    const synced = await syncCurrentSubscriptionFromStripe(c.env.STRIPE_SECRET_KEY, db, current);
+    return json({ error: null, data: synced ? { ...synced, loyalty_months: current.loyalty_months } : synced });
   }
   // それ以外は DB の値を返し、裏で確かめる（結果は次の取得から見える）
   c.executionCtx.waitUntil(syncCurrentSubscriptionFromStripe(c.env.STRIPE_SECRET_KEY, db, current));

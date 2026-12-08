@@ -71,6 +71,24 @@ var DAILY_COINS = { LITE: 500, STANDARD: 1000, PREMIUM: 2000 };
 
 var PLAN_NAME_EN = { LITE: "Lite", STANDARD: "Standard", PREMIUM: "Premium" };
 
+/** 継続特典の案内（lib/loyalty-tenure.ts と同じ段階。終わる 3 日前のメールと、始めたときのお知らせで使う） */
+export var LOYALTY_PERKS_HTML_JA = [
+  "<ul style=\"padding-left:20px;margin:8px 0\">",
+  "<li><b>2か月目</b>: 継続者だけのアイコン枠「七彩の蓮華」・毎日のコイン <b>+10%</b></li>",
+  "<li><b>3か月目</b>: 保護できる生成画像 <b>+50枚</b></li>",
+  "<li><b>6か月目</b>: 継続バッジ・毎日のコイン <b>+20%</b></li>",
+  "<li><b>12か月目</b>: 特別なヘッダー枠・毎日のコイン <b>+30%</b></li>",
+  "</ul>"
+].join("");
+export var LOYALTY_PERKS_HTML_EN = [
+  "<ul style=\"padding-left:20px;margin:8px 0\">",
+  "<li><b>Month 2</b>: a members-only icon frame and <b>+10%</b> daily coins</li>",
+  "<li><b>Month 3</b>: <b>+50</b> protected images</li>",
+  "<li><b>Month 6</b>: a loyalty badge and <b>+20%</b> daily coins</li>",
+  "<li><b>Month 12</b>: a special header frame and <b>+30%</b> daily coins</li>",
+  "</ul>"
+].join("");
+
 /**
  * 解約のリマインドのメール。言語が分かっていれば（locale が "en" / "ja"）その言語だけ、分からなければ日本語と英語の両方
  */
@@ -95,6 +113,7 @@ export var buildCancelReminderEmail = (props) => {
     generated > 0 ? `<p>今の期間に作った画像は <b>${generated.toLocaleString("ja-JP")} 枚</b> でした。</p>` : "",
     `<p>終了後は、毎日もらえるフリーコインが ${daily} から 100 に減り、1回にまとめて生成できる枚数や広告なしなどの特典もなくなります。</p>`,
     `<p>続ける場合は、プランのページで「解約を取り消す」を押すだけで、今と同じ内容で続けられます。続けると、更新のたびに<b>継続ボーナス ${bonus} プレミアムコイン（期限なし）</b>もお届けします。</p>`,
+    "<p>また、続けた期間に応じて特典が増える<b>継続特典</b>を始めました（2026年12月9日から数えます）。</p>" + LOYALTY_PERKS_HTML_JA + "<p>解約するとここまで続けた期間はリセットされます。1か月休止なら期間はそのまま残ります。</p>",
     canDowngrade
       ? "<p>料金を抑えたい場合は、<b>ライト（月額480円・毎日500コイン・広告なし）</b>に変えて続けることもできます。プランのページの「ライト（480円）で続ける」から変えられます。</p>"
       : "",
@@ -108,6 +127,7 @@ export var buildCancelReminderEmail = (props) => {
     generated > 0 ? `<p>You made <b>${generated.toLocaleString("en-US")} images</b> during this plan period.</p>` : "",
     `<p>After it ends, your daily free coins go from ${daily} down to 100, and you lose plan benefits such as generating several images per click and no ads.</p>`,
     `<p>To keep your plan, just press "Undo cancellation" on the plan page. If you continue, you also get a <b>renewal bonus of ${bonus} premium coins (no expiry)</b> every time the plan renews.</p>`,
+    "<p>We also started <b>loyalty perks</b> that grow the longer you stay (counted from December 9, 2026):</p>" + LOYALTY_PERKS_HTML_EN + "<p>Canceling resets the time you've stayed. Pausing for a month keeps it.</p>",
     canDowngrade
       ? "<p>If you'd like to pay less, you can also switch to <b>Lite (¥480/month, 500 coins a day, no ads)</b> instead of leaving. Use \"Continue with Lite (480 JPY)\" on the plan page.</p>"
       : "",
@@ -198,6 +218,109 @@ export var sendCancelReminders = async (env, db, getStripeCustomerEmail) => {
       `INSERT INTO email_campaign_sends(campaign, user_id, email, sent_at, resend_id) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT DO NOTHING`,
       [`cancel-reminder:${row.stripe_subscription_id}`, String(row.user_id), email, getNow(), resJson?.id ?? null]
+    );
+    sent += 1;
+  }
+  return { sent, candidates: rows.length };
+};
+
+/**
+ * 継続特典を始めたお知らせ（解約予約中で期間が残っている人へ 1 回だけ）。運営が内部 API から 1 回呼ぶ
+ * dryRun: 送らずに宛先の数と文面だけ返す
+ */
+export var buildLoyaltyLaunchEmail = (props) => {
+  const plan = PLAN_NAME[props.passType] ?? props.passType;
+  const planEn = PLAN_NAME_EN[props.passType] ?? props.passType;
+  const endText = formatJstDate(props.periodEnd) ?? "";
+  const endTextEn = props.periodEnd
+    ? new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", year: "numeric", month: "short", day: "numeric" }).format(new Date(props.periodEnd * 1e3))
+    : "";
+  const button = (href, label) =>
+    `<p><a href="${href}" style="display:inline-block;background:#d946ef;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">${label}</a></p>`;
+  const japanese = [
+    "<p>Aipictors をご利用いただきありがとうございます。</p>",
+    `<p>今日から、Aipictors+ を続けた期間に応じて特典が増える<b>継続特典</b>を始めました。今回のアップデートから数えるので、今続けている方も、ここから同じように特典が増えていきます。</p>`,
+    LOYALTY_PERKS_HTML_JA,
+    `<p>いまご利用中のプラン（${escapeHtml(plan)}）は、解約の手続きにより <b>${escapeHtml(endText)}</b> で終了する予定です。続ける場合は、プランのページで「解約を取り消す」を押すだけで、今と同じ内容のまま継続特典の対象になります。</p>`,
+    button("https://www.aipictors.com/plus", "プランのページを開く"),
+    "<p>このまま終了する場合は、何もしなくて大丈夫です（料金はかかりません）。</p>",
+    props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">このようなお知らせを受け取らない</a></p>` : ""
+  ];
+  const english = [
+    "<p>Thank you for using Aipictors.</p>",
+    "<p>Starting today, Aipictors+ has <b>loyalty perks</b> that grow the longer you stay. They count from this update, so current members earn them from here too.</p>",
+    LOYALTY_PERKS_HTML_EN,
+    `<p>Your plan (${escapeHtml(planEn)}) is set to end on <b>${escapeHtml(endTextEn)}</b> (Japan time) because it was canceled. To keep it, just press "Undo cancellation" on the plan page and you'll be eligible for the perks.</p>`,
+    button("https://www.aipictors.com/en/plus", "Open the plan page"),
+    "<p>If you'd rather let it end, you don't need to do anything (you won't be charged).</p>",
+    props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">Stop receiving emails like this</a></p>` : ""
+  ];
+  const body = props.locale === "en" ? english : props.locale === "ja" ? japanese : [...japanese, '<hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0">', ...english];
+  const subjectJa = "【Aipictors】続けるほど特典が増える「継続特典」を始めました";
+  const subjectEn = "[Aipictors] New: loyalty perks that grow the longer you stay";
+  return {
+    subject: props.locale === "en" ? subjectEn : props.locale === "ja" ? subjectJa : `${subjectJa} / ${subjectEn}`,
+    html: ['<div style="font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;line-height:1.8;color:#111827">', ...body, "</div>"].join("")
+  };
+};
+
+export var sendLoyaltyLaunchNotices = async (env, db, getStripeCustomerEmail, props = {}) => {
+  if (!env.RESEND_API_KEY || !env.STRIPE_SECRET_KEY) return { sent: 0, skipped: "not configured" };
+  await ensureRetentionTables(db);
+  const now = getNow();
+  const rows = await db.query(
+    `SELECT s.user_id, s.type, s.current_period_end, s.stripe_subscription_id
+       FROM subscriptions s
+      WHERE s.status = 'cancellation_requested' AND s.is_disabled = FALSE
+        AND s.type IN ('LITE', 'STANDARD', 'PREMIUM')
+        AND s.stripe_subscription_id LIKE 'sub_%'
+        AND s.current_period_end > $1
+        AND NOT EXISTS (SELECT 1 FROM email_optouts o WHERE o.user_id = s.user_id)
+        AND NOT EXISTS (SELECT 1 FROM email_campaign_sends e WHERE e.campaign = 'loyalty-launch:' || s.stripe_subscription_id)
+      LIMIT 100`,
+    [now + 3600]
+  );
+  if (props.dryRun) {
+    const sample = rows[0] ? buildLoyaltyLaunchEmail({ passType: rows[0].type, periodEnd: Number(rows[0].current_period_end), locale: "ja", optout: null }) : null;
+    return { dryRun: true, candidates: rows.length, sample };
+  }
+  const secret = env.INTERNAL_API_TOKEN ?? env.AIPICTORS_API_INTERNAL_TOKEN;
+  const from = `Aipictors <${env.RESEND_FROM_EMAIL ?? "noreply@info.aipictors.com"}>`;
+  let sent = 0;
+  for (const row of rows) {
+    const stripeSubscription = await getStripe(env.STRIPE_SECRET_KEY, `/subscriptions/${row.stripe_subscription_id}`).catch(() => null);
+    // Stripe でもう解約が取り消されている・終わっている人には送らない
+    if (!stripeSubscription || stripeSubscription.cancel_at_period_end !== true || stripeSubscription.status === "canceled") continue;
+    const customerId = typeof stripeSubscription.customer === "string" ? stripeSubscription.customer : null;
+    const email = await getStripeCustomerEmail(env.STRIPE_SECRET_KEY, customerId, row.stripe_subscription_id).catch(() => null);
+    if (!email) continue;
+    const optout = secret ? await unsubscribeUrl(secret, String(row.user_id)) : null;
+    const message = buildLoyaltyLaunchEmail({
+      passType: row.type,
+      periodEnd: Number(row.current_period_end),
+      locale: stripeSubscription.metadata?.locale ?? null,
+      optout
+    });
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from,
+        to: [email],
+        subject: message.subject,
+        html: message.html,
+        headers: optout ? { "List-Unsubscribe": `<${optout}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : undefined
+      })
+    });
+    const resJson = await response.json().catch(() => null);
+    if (!response.ok) {
+      console.error(JSON.stringify({ event: "retention.loyalty_launch_failed", message: resJson?.message ?? response.status }));
+      break;
+    }
+    await db.execute(
+      `INSERT INTO email_campaign_sends(campaign, user_id, email, sent_at, resend_id) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT DO NOTHING`,
+      [`loyalty-launch:${row.stripe_subscription_id}`, String(row.user_id), email, getNow(), resJson?.id ?? null]
     );
     sent += 1;
   }

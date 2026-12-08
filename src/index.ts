@@ -1,8 +1,9 @@
+import { runLoyaltyJob } from "./lib/loyalty-tenure"
 import { purgeOldGenerationQueues, runGenerationRetention } from "./lib/generation-retention"
 // @ts-nocheck -- 本番バンドル (aipictors-api 2026-06-20) から復元。型は順次付け直す
 import { app } from "./app"
 import { fillRecommendedSettings } from "./lib/user-model-recommendations";
-import { runDailyCoinJob } from "./lib/daily-coins"
+import { jstDateKey, runDailyCoinJob } from "./lib/daily-coins"
 import { sendCancelReminders } from "./lib/retention"
 import { sendPaymentFailedNotices } from "./lib/payment-failed-notice"
 import { sendNewSubscriberNudges } from "./lib/new-subscriber-nudge"
@@ -204,6 +205,12 @@ const scheduled = async (controller: ScheduledController, env: any, ctx: Executi
         }
         return;
       }
+      // 継続特典の日数を先に数える（同じ日の 00:30 の回では足さない）。そのあとの毎日のコインに上乗せが効く
+      const loyalty = await runLoyaltyJob({ db, core: env.SYSTEM_CORE ?? null, now: getNow(), today: jstDateKey(getNow()) }).catch((error) => {
+        console.log(JSON.stringify({ event: "loyalty.job_failed", message: String(error?.message ?? error) }));
+        return null;
+      });
+      if (loyalty) console.log(JSON.stringify({ event: "loyalty.job_done", ...loyalty }));
       const result = await runDailyCoinJob(db, getNow());
       console.log(JSON.stringify({ event: "coins.daily_job.done", ...result }));
       // 00:30 JST: 前日の分析用の数字を保存する（00:00 の回は日付が変わった直後なので 00:30 だけ）
