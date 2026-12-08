@@ -3,8 +3,8 @@
 // - 数え方: 毎日 00:00 JST のジョブ（runDailyCoinJob の前）で、有料プラン（お試し中を除く）の人の active_days を 1 日 1 回足す。
 //   30 日ごとに「◯か月目」が 1 つ進む（年払いでも同じ数え方になるよう、更新日ではなく日数で数える）。
 // - 累計: 解約しても 0 に戻さない（プランが無い日は数えないだけ。また入れば続きから数える）。
-// - 特典: 2 か月目 ヘッダー枠「継続の月桂樹」と毎日のコイン +10%、3 か月目 保護できる枚数 +50、
-//   6 か月目 毎日のコイン +20%（継続バッジ）、12 か月目 毎日のコイン +30%・ヘッダー枠「継続の金冠」
+// - 特典: 2 か月目 ヘッダー枠「継続の月桂樹」と毎日のコイン +5%、3 か月目 保護できる枚数 +50、6 か月目 コイン +10%、
+//   12 か月目 ヘッダー枠「継続の金冠」、18 か月目 保護 +100、24 か月目 ヘッダー枠「継続の星冠」、36 か月目 ヘッダー枠「継続の虹冠」・保護 +150
 
 type Db = {
   query<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<T[]>
@@ -24,16 +24,21 @@ export const LOYALTY_PAUSE_GRACE_SECONDS = 20 * 24 * 3600
 export const LOYALTY_HEADER_FRAMES: Record<number, string> = {
   2: "header:loyalty-laurel",
   12: "header:loyalty-crown",
+  24: "header:loyalty-star",
+  36: "header:loyalty-rainbow",
 }
 
 export type LoyaltyMilestone = { months: number; coinBonusRate: number; protectBonus: number; perk: string }
 
 /** 段階（months 以上で効く。コインの上乗せは一番高い段階の率、保護の追加は足し合わせ） */
 export const LOYALTY_MILESTONES: LoyaltyMilestone[] = [
-  { months: 2, coinBonusRate: 0.1, protectBonus: 0, perk: "frame" },
-  { months: 3, coinBonusRate: 0.1, protectBonus: 50, perk: "protect" },
-  { months: 6, coinBonusRate: 0.2, protectBonus: 50, perk: "badge" },
-  { months: 12, coinBonusRate: 0.3, protectBonus: 50, perk: "header_frame" },
+  { months: 2, coinBonusRate: 0.05, protectBonus: 0, perk: "frame" },
+  { months: 3, coinBonusRate: 0.05, protectBonus: 50, perk: "protect" },
+  { months: 6, coinBonusRate: 0.1, protectBonus: 50, perk: "coins" },
+  { months: 12, coinBonusRate: 0.1, protectBonus: 50, perk: "header_frame" },
+  { months: 18, coinBonusRate: 0.1, protectBonus: 100, perk: "protect" },
+  { months: 24, coinBonusRate: 0.1, protectBonus: 100, perk: "header_frame" },
+  { months: 36, coinBonusRate: 0.1, protectBonus: 150, perk: "header_frame" },
 ]
 
 export const toLoyaltyMonths = (activeDays: number) =>
@@ -129,7 +134,7 @@ export const runLoyaltyJob = async (props: {
   // 段階に届いた人へ特典（2 か月目・12 か月目のヘッダー枠）とお知らせ（1 段階 1 回）。今日プランがある人だけ
   const reachedRows = await db.query<{ user_id: string; active_days: number; notified_months: number }>(
     `SELECT user_id, active_days, notified_months FROM subscription_loyalty
-      WHERE active_days > $1 AND notified_months < 12 AND last_counted_day = $2 LIMIT 1000`,
+      WHERE active_days > $1 AND notified_months < 36 AND last_counted_day = $2 LIMIT 1000`,
     [LOYALTY_DAYS_PER_MONTH, today],
   )
   let milestonesReached = 0
@@ -184,10 +189,10 @@ export const runLoyaltyJob = async (props: {
 /* ------------------------------------------------------------------ */
 
 /** 継続の実績（aipictors-system の achievement-catalog.ts の plan-tenure と同じ日数）。キーは plan-tenure-<日数> */
-export const PLAN_TENURE_BADGE_DAYS = [30, 90, 180, 365, 730, 1095]
+export const PLAN_TENURE_BADGE_DAYS = [30, 90, 180, 365, 730, 1095, 1460, 1825]
 
 /** 実績の報酬（aipictors-system の ACHIEVEMENT_TIER_REWARD_COINS と、plan-tenure の段の tier に合わせる） */
-export const PLAN_TENURE_BADGE_REWARD: Record<number, number> = { 30: 10, 90: 20, 180: 30, 365: 50, 730: 100, 1095: 300 }
+export const PLAN_TENURE_BADGE_REWARD: Record<number, number> = { 30: 10, 90: 20, 180: 30, 365: 50, 730: 100, 1095: 300, 1460: 300, 1825: 300 }
 
 const DAY = 86400
 

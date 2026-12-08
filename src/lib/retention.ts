@@ -74,20 +74,26 @@ var PLAN_NAME_EN = { LITE: "Lite", STANDARD: "Standard", PREMIUM: "Premium" };
 /** 継続特典の案内（lib/loyalty-tenure.ts と同じ段階。終わる 3 日前のメールと、始めたときのお知らせで使う） */
 export var LOYALTY_PERKS_HTML_JA = [
   "<ul style=\"padding-left:20px;margin:8px 0\">",
-  "<li><b>2か月目</b>: 継続者だけのヘッダー枠「継続の月桂樹」・毎日のコイン <b>+10%</b></li>",
+  "<li><b>2か月目</b>: 継続者だけのヘッダー枠「継続の月桂樹」・毎日のコイン <b>+5%</b></li>",
   "<li><b>3か月目</b>: 保護できる生成画像 <b>+50枚</b></li>",
-  "<li><b>6か月目</b>: 毎日のコイン <b>+20%</b></li>",
-  "<li><b>12か月目</b>: 特別なヘッダー枠「継続の金冠」・毎日のコイン <b>+30%</b></li>",
-  "<li>続けた期間で上がる<b>継続の実績バッジ</b>（1か月 ROOKIE → 3か月 REGULAR → 6か月 MASTER → 1年 LEGEND → 2年 GOD → 3年 MYTHIC）</li>",
+  "<li><b>6か月目</b>: 毎日のコイン <b>+10%</b></li>",
+  "<li><b>12か月目</b>: 特別なヘッダー枠「継続の金冠」</li>",
+  "<li><b>18か月目</b>: 保護できる生成画像 <b>+100枚</b></li>",
+  "<li><b>24か月目</b>: ヘッダー枠「継続の星冠」</li>",
+  "<li><b>36か月目</b>: ヘッダー枠「継続の虹冠」・保護できる生成画像 <b>+150枚</b></li>",
+  "<li>使った期間（累計）で上がる<b>継続の実績バッジ</b>（1か月 ROOKIE → 3か月 REGULAR → 6か月 MASTER → 1年 LEGEND → 2年 GOD → 3年 MYTHIC → 4年 ETERNAL → 5年 INFINITY）</li>",
   "</ul>"
 ].join("");
 export var LOYALTY_PERKS_HTML_EN = [
   "<ul style=\"padding-left:20px;margin:8px 0\">",
-  "<li><b>Month 2</b>: a members-only header frame and <b>+10%</b> daily coins</li>",
+  "<li><b>Month 2</b>: a members-only header frame and <b>+5%</b> daily coins</li>",
   "<li><b>Month 3</b>: <b>+50</b> protected images</li>",
-  "<li><b>Month 6</b>: <b>+20%</b> daily coins</li>",
-  "<li><b>Month 12</b>: a special header frame and <b>+30%</b> daily coins</li>",
-  "<li>A <b>loyalty badge</b> that ranks up as you stay (1 month ROOKIE → 3 REGULAR → 6 MASTER → 1 year LEGEND → 2 GOD → 3 MYTHIC)</li>",
+  "<li><b>Month 6</b>: <b>+10%</b> daily coins</li>",
+  "<li><b>Month 12</b>: a special header frame</li>",
+  "<li><b>Month 18</b>: <b>+100</b> protected images</li>",
+  "<li><b>Month 24</b>: another special header frame</li>",
+  "<li><b>Month 36</b>: a rainbow header frame and <b>+150</b> protected images</li>",
+  "<li>A <b>loyalty badge</b> that ranks up with your total time (ROOKIE → REGULAR → MASTER → LEGEND → GOD → MYTHIC → ETERNAL → INFINITY)</li>",
   "</ul>"
 ].join("");
 
@@ -330,10 +336,13 @@ export var sendLoyaltyLaunchNotices = async (env, db, getStripeCustomerEmail, pr
 };
 
 var LOYALTY_MILESTONE_TEXT = {
-  2: { ja: "ヘッダー枠「継続の月桂樹」が届き、毎日のコインが +10% になりました", en: "you received the \"Laurel of Loyalty\" header frame, and your daily coins are now +10%" },
+  2: { ja: "ヘッダー枠「継続の月桂樹」が届き、毎日のコインが +5% になりました", en: "you received the \"Laurel of Loyalty\" header frame, and your daily coins are now +5%" },
   3: { ja: "保護できる生成画像が +50 枚になりました", en: "you can now protect 50 more generated images" },
-  6: { ja: "毎日のコインが +20% になりました", en: "your daily coins are now +20%" },
-  12: { ja: "ヘッダー枠「継続の金冠」が届き、毎日のコインが +30% になりました", en: "you received the \"Crown of Loyalty\" header frame, and your daily coins are now +30%" }
+  6: { ja: "毎日のコインが +10% になりました", en: "your daily coins are now +10%" },
+  12: { ja: "ヘッダー枠「継続の金冠」が届きました", en: "you received the \"Crown of Loyalty\" header frame" },
+  18: { ja: "保護できる生成画像が +100 枚になりました", en: "you can now protect 100 more generated images" },
+  24: { ja: "ヘッダー枠「継続の星冠」が届きました", en: "you received the \"Star Crown of Loyalty\" header frame" },
+  36: { ja: "ヘッダー枠「継続の虹冠」が届き、保護できる生成画像が +150 枚になりました", en: "you received the \"Rainbow Crown of Loyalty\" header frame, and you can now protect 150 more images" }
 };
 
 /** 継続特典の段階に届いたお知らせ（1 段階 1 回。lib/loyalty-tenure.ts の runLoyaltyJob から） */
@@ -345,7 +354,7 @@ export var buildLoyaltyMilestoneEmail = (props) => {
   const japanese = [
     "<p>いつも Aipictors+ を続けていただき、ありがとうございます。</p>",
     `<p>継続 <b>${top}か月目</b> になりました。継続特典として、${items.map((x) => escapeHtml(x.ja)).join("。また、")}。</p>`,
-    props.milestones.some((m) => m === 2 || m === 12) ? "<p>ヘッダー枠は、プロフィールの設定の「ヘッダー枠」から着けられます。</p>" : "",
+    props.milestones.some((m) => m === 2 || m === 12 || m === 24 || m === 36) ? "<p>ヘッダー枠は、プロフィールの設定の「ヘッダー枠」から着けられます。</p>" : "",
     button("https://www.aipictors.com/settings/profile", "プロフィールの設定を開く"),
     "<p>これからの特典は、プランのページで確認できます。</p>",
     props.optout ? `<p style="color:#9ca3af;font-size:12px"><a href="${props.optout}" style="color:#9ca3af">このようなお知らせを受け取らない</a></p>` : ""
