@@ -274,6 +274,9 @@ var protectedResultConditions = (userIdParam) => [
   `is_protected = TRUE`
 ];
 var isProtectedOnly = (value) => value === true || value === "true";
+// 履歴の並びは request_time と id だけ（(user_id, request_time) の索引の順そのままで、LIMIT の分だけ読んで止まる）。
+// 以前は generation_time も挟んでいて、索引の後に並べ替えが要り、読む行が 2 倍になっていた。
+// 同じ依頼の画像は出来た順に行が足されるので、id の順は generation_time の順と同じ
 export var listImageGenerationResultsForUser = async (db, args) => {
   const params = [args.userId];
   const onlyProtected = isProtectedOnly(args.where?.isProtected);
@@ -314,7 +317,7 @@ export var listImageGenerationResultsForUser = async (db, args) => {
     `SELECT ${imageGenerationResultColumns}
        FROM image_generation_results
       WHERE ${conditions.join(" AND ")}
-      ORDER BY request_time DESC, generation_time DESC, id DESC
+      ORDER BY request_time DESC, id DESC
       LIMIT $${params.length - 1}
      OFFSET $${params.length}`,
     params
@@ -660,7 +663,7 @@ export var listImageGenerationResults = async (db, input) => {
     `SELECT ${imageGenerationResultColumns}
        FROM image_generation_results
       WHERE ${whereSql}
-      ORDER BY request_time DESC, generation_time DESC, id DESC
+      ORDER BY request_time DESC, id DESC
       LIMIT $${params.length - 1}
      OFFSET $${params.length}`,
     params
