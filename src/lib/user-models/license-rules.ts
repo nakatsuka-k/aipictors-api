@@ -18,12 +18,16 @@ const OTHER_HEADING =
 const RULE_TOPIC =
   /(commercial|monetiz|monetis|\bsell|\bsale|resell|resale|re-?upload|redistribut|repost|credit|attribution|\bmerg|derivative|\bhost|inference|\bshare|sharing|advertis|license|licence|商用|商業|営利|販売|転売|収益|再配布|再アップ|転載|クレジット|作者名|マージ|派生|共有|宣伝|ライセンス)/i
 
+// 段の外で拾う話題（共有・マージ・ホスティングは紹介文にもよく出るので、段の外では数えない）
+const STRONG_TOPIC =
+  /(commercial|monetiz|monetis|\bsell|\bsale|resell|resale|re-?upload|redistribut|repost|attribution|商用|商業|営利|販売|転売|収益|再配布|再アップ|転載|クレジット)/i
+
 // 許可・禁止・お願いの言い回し
 const RULE_MODAL =
   /(\bnot\b|\bno\b|n't|cannot|prohibit|forbid|allowed|permitted|permission|must|only|welcome|free to|feel free|please|require|without|restriction|禁止|不可|許可|ＯＫ|OK|可能|できません|できます|ください|お願い|ご遠慮|控えて|自由|必要|限り)/i
 
 const isRuleLine = (line: string, inSection: boolean) =>
-  inSection ? RULE_TOPIC.test(line) || RULE_MODAL.test(line) : RULE_TOPIC.test(line) && RULE_MODAL.test(line)
+  inSection ? RULE_TOPIC.test(line) || RULE_MODAL.test(line) : STRONG_TOPIC.test(line) && RULE_MODAL.test(line)
 
 const clean = (line: string) =>
   line

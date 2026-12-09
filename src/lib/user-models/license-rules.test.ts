@@ -69,3 +69,15 @@ describe("extractLicenseRules（ルールでない行は拾わない）", () => 
     ])
   })
 })
+
+describe("extractLicenseRules（段の外は商用・再配布などの話題だけ）", () => {
+  it("共有のお願い・マージの紹介は段の外では拾わない", () => {
+    const text = [
+      "Please share your creations",
+      "If you generate something you like, feel free to share it.",
+      "That's it. Nothing special done, just a merge. I tried merging v12 with v13 without luck.",
+      "Do NOT repost on other sites, I'll post them myself.",
+    ].join("\n")
+    assert.deepEqual(extractLicenseRules(text), ["Do NOT repost on other sites, I'll post them myself."])
+  })
+})
