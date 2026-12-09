@@ -263,10 +263,22 @@ export var listImageGenerationTasksForUser = async (db, args) => {
     params
   );
 };
+/**
+ * 保護した履歴だけを探す条件（protected_generation_results から id を引く。migrations/genlog/0007）。
+ * user_id の索引で探すと、保護の行を見つけるのにその人の履歴を全部読んでいた（1 回 平均 4,800 行）。
+ * +user_id で (user_id, request_time) の索引を使わせず、id の一覧から引く
+ */
+var protectedResultConditions = (userIdParam) => [
+  `+user_id = ${userIdParam}`,
+  `id IN (SELECT result_id FROM protected_generation_results WHERE user_id = ${userIdParam})`,
+  `is_protected = TRUE`
+];
+var isProtectedOnly = (value) => value === true || value === "true";
 export var listImageGenerationResultsForUser = async (db, args) => {
   const params = [args.userId];
+  const onlyProtected = isProtectedOnly(args.where?.isProtected);
   const conditions = [
-    `user_id = $${params.length}`,
+    ...(onlyProtected ? protectedResultConditions(`$${params.length}`) : [`user_id = $${params.length}`]),
     `is_deleted = FALSE`,
     `status NOT IN ('error', 'canceled')`
   ];
@@ -278,7 +290,7 @@ export var listImageGenerationResultsForUser = async (db, args) => {
     params.push(args.where.minRating);
     conditions.push(`rating >= $${params.length}`);
   }
-  if (args.where?.isProtected !== null && args.where?.isProtected !== void 0) {
+  if (!onlyProtected && args.where?.isProtected !== null && args.where?.isProtected !== void 0) {
     params.push(args.where.isProtected);
     conditions.push(`is_protected = $${params.length}`);
   }
@@ -406,7 +418,7 @@ export var countProtectedImageGenerationResultsForUser = async (db, userId) => {
   const result = await db.queryOne(
     `SELECT COUNT(*) AS count
        FROM image_generation_results
-      WHERE user_id = $1 AND is_deleted = FALSE AND is_protected = TRUE`,
+      WHERE ${protectedResultConditions("$1").join(" AND ")} AND is_deleted = FALSE`,
     [userId]
   );
   return Number(result?.count ?? 0);
