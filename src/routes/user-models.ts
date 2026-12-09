@@ -32,6 +32,7 @@ import {
   findCivitaiBySha256,
   previewUserModelImport,
   startUserModelImport,
+  backfillLicenseRules,
   type ImportSourceDeps,
   type StartImportWorkflow,
 } from "../lib/user-model-imports"
@@ -55,6 +56,7 @@ const defaultImportDeps: GetUserModelImportDeps = (c) => {
   return {
     fetch: (input, init) => fetch(input, init),
     civitaiToken: c.env.CIVITAI_API_TOKEN ?? null,
+    geminiApiKey: c.env.GEMINI_API_KEY ?? null,
     startWorkflow: workflow
       ? async (params) => {
           await workflow.create({ id: params.modelId, params })
@@ -108,6 +110,23 @@ export const createUserModelsRoutes = (
   routes.post(
     "/imports",
     handle(async (c) => startUserModelImport({ ...(await getDeps(c)), ...getImportDeps(c) }, await readJson(c))),
+  )
+
+  // 説明欄の利用ルールを Civitai から取り直す（運営が呼ぶ。?dryRun=1、?limit=、?offset=、?id=）
+  routes.post(
+    "/license-rules/backfill",
+    handle(async (c) => {
+      const { db } = await getDeps(c)
+      return backfillLicenseRules(
+        { db, ...getImportDeps(c) },
+        {
+          limit: Number(c.req.query("limit") ?? 10),
+          offset: Number(c.req.query("offset") ?? 0),
+          dryRun: c.req.query("dryRun") === "1",
+          id: c.req.query("id") ?? null,
+        },
+      )
+    }),
   )
 
   routes.get(

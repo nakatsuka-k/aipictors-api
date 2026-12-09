@@ -37,6 +37,7 @@ import {
 } from "./user-models"
 import { resolveCoinPlanType, toPlanType } from "./daily-coins"
 import type { Db } from "./user-models/common"
+import { extractLicenseRules, translateLicenseRules } from "./user-models/license-rules"
 import { civitaiRatingFloor, isStricterRating, stricterRating, textRatingFloor } from "./user-models/rating-guard"
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
@@ -45,6 +46,8 @@ export type ImportSourceDeps = {
   fetch: FetchLike
   // 任意。Civitai のログインが必要なモデル（多くの LoRA）のダウンロードに使う
   civitaiToken?: string | null
+  // 任意。説明欄の利用ルールを日本語にする（Gemini）。無ければ原文だけ
+  geminiApiKey?: string | null
 }
 
 export type UserModelImportDeps = UserModelDeps & ImportSourceDeps
@@ -372,7 +375,11 @@ export const buildImportPlan = (model: CivitaiModel, version: CivitaiVersion) =>
   const creator = model.creator?.username?.trim() || null
   const sourceBaseModel = version.baseModel?.trim() || null
   const baseModel = mapCivitaiBaseModel(sourceBaseModel)
-  const license = normalizeCivitaiLicense(model)
+  const descriptionRules = extractLicenseRules(htmlToText(model.description))
+  const license: UserModelSourceLicense = {
+    ...normalizeCivitaiLicense(model),
+    ...(descriptionRules.length > 0 ? { descriptionRules } : {}),
+  }
   const modelName = (model.name ?? "").trim()
   const versionName = (version.name ?? "").trim()
   const name =
@@ -499,6 +506,10 @@ export const startUserModelImport = async (
   const name = optionalString(input.name, "name", 100)?.trim()
   const rating = oneOf(input.rating, USER_MODEL_RATINGS, "rating")
   const plan = await loadPlan(deps, input.url)
+  if (plan.license.descriptionRules?.length) {
+    const ja = await translateLicenseRules(deps.geminiApiKey, plan.license.descriptionRules).catch(() => null)
+    if (ja) plan.license.descriptionRulesJa = ja
+  }
   // Civitai に全年齢の作例がないモデルは、登録する人にサムネイルを選んでもらう
   const thumbnailUrl = plan.thumbnailUrl ?? parseThumbnail(input.thumbnailUrl) ?? null
   if (!thumbnailUrl) {
@@ -849,4 +860,44 @@ export const runUserModelImport = async (
     await step.do("fail", SMALL_STEP_CONFIG, async () => failUserModelImport(await getDeps(), { modelId: params.modelId, error }))
     return { modelId: params.modelId, status: "FAILED", error }
   }
+}
+
+// ---- 説明欄の利用ルールの取り直し（運営が呼ぶ。すでに登録されたモデルに、Civitai の説明欄全体から取り直して入れる） ----
+
+export const backfillLicenseRules = async (
+  deps: { db: Db } & ImportSourceDeps,
+  options: { limit?: number; offset?: number; dryRun?: boolean; id?: string | null },
+) => {
+  const limit = Math.min(30, Math.max(1, Math.floor(options.limit ?? 10)))
+  const offset = Math.max(0, Math.floor(options.offset ?? 0))
+  const rows = await deps.db.query<{ id: string; source_url: string; source_license: string | null }>(
+    `SELECT id, source_url, source_license FROM user_models
+      WHERE source_url LIKE 'https://civitai.com/models/%' AND source_license IS NOT NULL
+        AND ($1 IS NULL OR id = $1)
+      ORDER BY created_at ASC LIMIT $2 OFFSET $3`,
+    [options.id ?? null, limit, offset],
+  )
+  const results: Array<{ id: string; rules: number; translated: boolean; error?: string }> = []
+  for (const row of rows) {
+    try {
+      const { model } = await fetchCivitaiModel(deps, parseCivitaiUrl(row.source_url))
+      const rules = extractLicenseRules(htmlToText(model.description))
+      const ja = rules.length > 0 ? await translateLicenseRules(deps.geminiApiKey, rules).catch(() => null) : null
+      const current = JSON.parse(row.source_license ?? "{}") as Record<string, unknown>
+      const next: Record<string, unknown> = { ...current }
+      delete next.descriptionRules
+      delete next.descriptionRulesJa
+      if (rules.length > 0) {
+        next.descriptionRules = rules
+        if (ja) next.descriptionRulesJa = ja
+      }
+      if (!options.dryRun) {
+        await deps.db.query("UPDATE user_models SET source_license = $1 WHERE id = $2", [JSON.stringify(next), row.id])
+      }
+      results.push({ id: row.id, rules: rules.length, translated: Boolean(ja) })
+    } catch (e) {
+      results.push({ id: row.id, rules: 0, translated: false, error: e instanceof Error ? e.message.slice(0, 120) : "error" })
+    }
+  }
+  return { offset, count: rows.length, nextOffset: rows.length === limit ? offset + limit : null, results }
 }

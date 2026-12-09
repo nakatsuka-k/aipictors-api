@@ -64,6 +64,9 @@ export type UserModelSourceLicense = {
   allowDerivatives: boolean | null
   allowNoCredit: boolean | null
   allowDifferentLicense: boolean | null
+  // 作者が説明欄に書いた利用のルール（原文）と日本語訳（license-rules.ts）。古い登録には無い
+  descriptionRules?: string[]
+  descriptionRulesJa?: string[] | null
 }
 
 // 他サービス（画像生成サービス）での利用が作者のライセンスで許可されているか。Civitai の allowCommercialUse の "Rent" / "Sell"
@@ -83,6 +86,12 @@ const parseSourceLicense = (value: string | null | undefined): UserModelSourceLi
       allowDerivatives: bool(parsed.allowDerivatives),
       allowNoCredit: bool(parsed.allowNoCredit),
       allowDifferentLicense: bool(parsed.allowDifferentLicense),
+      ...(Array.isArray(parsed.descriptionRules)
+        ? { descriptionRules: parsed.descriptionRules.filter((v: unknown) => typeof v === "string") }
+        : {}),
+      ...(Array.isArray(parsed.descriptionRulesJa)
+        ? { descriptionRulesJa: parsed.descriptionRulesJa.filter((v: unknown) => typeof v === "string") }
+        : {}),
     }
   } catch {
     return null

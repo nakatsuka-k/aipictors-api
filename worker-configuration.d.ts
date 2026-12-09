@@ -15,6 +15,8 @@ declare global {
     USER_MODEL_IMPORTS?: Workflow<{ modelId: string; downloadUrl: string }>
     // 任意。Civitai のログインが必要なモデルのダウンロードに使う API キー
     CIVITAI_API_TOKEN?: string
+    // 任意。説明欄の利用ルールの日本語訳（Gemini）
+    GEMINI_API_KEY?: string
   }
 }
 
