@@ -8,15 +8,22 @@ const MAX_LINE = 240
 
 // ルールの段の見出し（この行のあとの数行をルールとして取る）
 const HEADING =
-  /^\s*[#*_\-\s]*(rules?|licen[cs]e|terms( of (use|service))?|usage( policy| rules| terms)?|permissions?|restrictions?|disclaimer|notice|利用規約|利用条件|ライセンス|規約|注意事項|禁止事項|使用条件|使用上の注意)\s*[:：]?\s*[#*_\s]*$/i
+  /^\s*[#*_\-\s]*(rules?|licen[cs]e|terms( of (use|service))?|usage (policy|rules|terms)|permissions?|restrictions?|利用規約|利用条件|ライセンス|規約|禁止事項|使用条件)\s*[:：]?\s*[#*_\s]*$/i
 
 // 段の終わり（別の話題の見出し）
 const OTHER_HEADING =
   /^\s*[#*_\-\s]*(recommend(ed)?( settings?)?|settings?|sampler|steps|cfg|prompts?|negative|trigger( words?)?|changelog|changes|update|version|how to use|tips|about|credits?|thanks|推奨|おすすめ|設定|使い方|更新履歴)\b/i
 
-// 段の外でも拾う行（利用の決まりに触れている行）
-const RULE_WORDS =
-  /(commercial|monetiz|monetis|\bsell|\bsale|resell|resale|re-?upload|redistribut|credit|attribution|merge|derivative|nsfw .*(not|prohibit)|prohibit|forbid|not allowed|without permission|商用|商業|営利|販売|転売|収益|再配布|再アップ|転載|クレジット|表記|マージ|派生|禁止|許可なく)/i
+// 利用の決まりの話題（商用・販売・収益化・再配布・クレジット・マージ・ホスティング・共有・宣伝）
+const RULE_TOPIC =
+  /(commercial|monetiz|monetis|\bsell|\bsale|resell|resale|re-?upload|redistribut|repost|credit|attribution|\bmerg|derivative|\bhost|inference|\bshare|sharing|advertis|license|licence|商用|商業|営利|販売|転売|収益|再配布|再アップ|転載|クレジット|作者名|マージ|派生|共有|宣伝|ライセンス)/i
+
+// 許可・禁止・お願いの言い回し
+const RULE_MODAL =
+  /(\bnot\b|\bno\b|n't|cannot|prohibit|forbid|allowed|permitted|permission|must|only|welcome|free to|feel free|please|require|without|restriction|禁止|不可|許可|ＯＫ|OK|可能|できません|できます|ください|お願い|ご遠慮|控えて|自由|必要|限り)/i
+
+const isRuleLine = (line: string, inSection: boolean) =>
+  inSection ? RULE_TOPIC.test(line) || RULE_MODAL.test(line) : RULE_TOPIC.test(line) && RULE_MODAL.test(line)
 
 const clean = (line: string) =>
   line
@@ -32,7 +39,8 @@ export const extractLicenseRules = (text: string | null | undefined): string[] =
   const picked: string[] = []
   const add = (raw: string) => {
     const line = clean(raw)
-    if (line.length < 4) return
+    // 「merge」だけ・「✅」だけのような短い断片は意味がわからないので出さない
+    if (line.length < (/[\u3040-\u30ff\u4e00-\u9faf]/.test(line) ? 6 : 12)) return
     const value = line.length > MAX_LINE ? `${line.slice(0, MAX_LINE).trimEnd()}…` : line
     if (!picked.includes(value)) picked.push(value)
   }
@@ -48,12 +56,14 @@ export const extractLicenseRules = (text: string | null | undefined): string[] =
         }
         if (OTHER_HEADING.test(line) || HEADING.test(line)) break
         blank = 0
-        add(line)
-        n++
+        if (isRuleLine(line, true)) {
+          add(line)
+          n++
+        }
       }
       continue
     }
-    if (RULE_WORDS.test(lines[i]) && lines[i].length <= 400) add(lines[i])
+    if (lines[i].length <= 400 && isRuleLine(lines[i], false)) add(lines[i])
   }
   return picked.slice(0, MAX_RULES)
 }

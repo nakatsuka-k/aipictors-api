@@ -54,3 +54,18 @@ describe("translateLicenseRules", () => {
     assert.deepEqual(await translateLicenseRules("k", ["No commercial use", "Sharing is free"], fake), ["商用利用は禁止", "共有は自由"])
   })
 })
+
+describe("extractLicenseRules（ルールでない行は拾わない）", () => {
+  it("マージの紹介文・使い方・短い断片は拾わない", () => {
+    const text = [
+      "I just wanted to upload my merge to train loras with it.",
+      "This is the merge model for my personal taste.",
+      "Easy to use. No trigger prompts are necessary.",
+      "merge",
+      "Please obtain permission before selling generated images, merging model release, and more.",
+    ].join("\n")
+    assert.deepEqual(extractLicenseRules(text), [
+      "Please obtain permission before selling generated images, merging model release, and more.",
+    ])
+  })
+})
