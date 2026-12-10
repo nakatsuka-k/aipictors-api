@@ -39,7 +39,8 @@ export var STUDIO_COMPOSE_MODEL = "gemini-3.1-flash-lite"
 export var STUDIO_COMPOSE_MAX_PEOPLE = 5
 export var STUDIO_COMPOSE_MAX_OBJECTS = 16
 
-var ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/
+// 追加の素材は「カテゴリ/名前」（animal/cat）
+var ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}(\/[a-z0-9][a-z0-9-]{0,39})?$/
 var CATALOG_KINDS = ["characters", "poses", "objects", "templates"]
 
 /** 日本時間の日付（YYYY-MM-DD） */
@@ -54,7 +55,7 @@ export var parseStudioComposeCatalog = (value) => {
   var catalog = {}
   for (var kind of CATALOG_KINDS) {
     var items = value[kind]
-    if (!Array.isArray(items) || items.length === 0 || items.length > 80) return null
+    if (!Array.isArray(items) || items.length === 0 || items.length > 120) return null
     var seen = new Set()
     catalog[kind] = []
     for (var item of items) {
@@ -84,7 +85,8 @@ Coordinates (meters, Y up):
 - Upper-body poses (look-back, wave, stretch, peace, etc.) can also be combined with sitOn: the legs sit, the arms keep the pose.
 - Floor poses (lie, knees, seiza, cross-legged, side-sit, kneel, crouch) do not use sitOn. To lie on a bed, put the person at the bed position with lift ~0.45 and sitOn -1.
 - lift raises a person above the floor (jump/floating poses, or lying on a bed). Otherwise 0.
-- Animals or things not in the catalog (cat, dog, umbrella, bicycle, etc.) cannot be placed as objects; mention them in sceneTags (and in the nearest person's tags if they hold it). Place a "box" (scale ~0.6) only as a stand-in for an animal or prop the user actually mentioned, so its depth exists; never add filler boxes.
+- Animals, vehicles and props: use the matching object id when the list has one (e.g. "animal/cat" for a cat, "props/umbrella" for an umbrella). Things held in a hand (umbrella, smartphone, sword) go next to the person at hand height (y ~0.9) and in the person's tags. Animals stand on the floor (y 0) or on furniture (y = its surface height). If nothing in the list fits, mention it in sceneTags; place a "box" (scale ~0.6) as a stand-in only for an animal/prop the user actually mentioned; never add filler boxes.
+- Use objects to dress the background so the place is recognizable (e.g. trees and flowers in a park, street lights and buildings in a town), but keep them away from the people.
 
 Template: pick a room/outdoor template when it fits ("none" for plain or unusual places). The template supplies walls, floor and some furniture; furniture you place replaces template furniture nearby.
 

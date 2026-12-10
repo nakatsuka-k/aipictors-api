@@ -20,6 +20,9 @@ const catalog = {
 assert.equal(parseStudioComposeCatalog(null), null)
 assert.equal(parseStudioComposeCatalog({ ...catalog, poses: [{ id: "Bad Id", note: "" }] }), null)
 assert.equal(parseStudioComposeCatalog({ ...catalog, objects: [] }), null)
+// 追加の素材の id は「カテゴリ/名前」
+assert.equal(parseStudioComposeCatalog({ ...catalog, objects: [{ id: "animal/cat", note: "cat" }] })?.objects[0].id, "animal/cat")
+assert.equal(parseStudioComposeCatalog({ ...catalog, objects: [{ id: "animal/cat/x", note: "" }] }), null)
 assert.deepEqual(parseStudioComposeCatalog(catalog)?.objects.map((item) => item.id), ["chair", "desk"])
 
 // スキーマの enum は一覧の id
