@@ -57,13 +57,14 @@ export var setCheckoutLocale = (params, locale) => {
 };
 /**
  * 支払いボタンの下の一文（Checkout の custom_text[submit]）。決済画面での離脱を減らすため、払ったあとどうなるかを先に書く
- * - 英語の人: 円での請求で、カード会社が自分の通貨に直すこと（11 月は英語の人の完了が 24 人中 2 人だけだった）
+ * - 英語の人: 多くの国では自分の通貨で払える（Stripe の Adaptive Pricing。Stripe のレートで手数料込み）、円も選べること
+ *   （11 月は英語の人の完了が 24 人中 2 人だけだった）
  * - 自動更新: いつでも解約でき、払った期間の終わりまで使えること。パス: 自動更新がないこと
  * 無料お試しは別の文（subscription-trial.ts の buildTrialSubmitMessage）
  */
 export var buildCheckoutSubmitMessage = (props) => {
   if (props.locale === "en") {
-    const currency = "Prices are in Japanese yen (JPY). Your card issuer converts the amount to your currency.";
+    const currency = "In most countries you can pay in your local currency (converted at Stripe's rate, fees included), or choose Japanese yen (JPY).";
     return props.mode === "prepaid"
       ? `${currency} This is a one-time payment with no auto-renewal; your plan returns to Free when the period ends.`
       : `${currency} You can cancel anytime from the plan page and keep your plan until the end of the paid period.`;
