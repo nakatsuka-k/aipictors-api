@@ -21,6 +21,21 @@ const isFullModelKey = (key: string) =>
 const MOSS_MARKER_KEYS = ["video_embedder.weight", "final_linear_video.weight", "shared_block_modulation"]
 const stripDiffusionPrefix = (key: string) => key.replace(/^(model\.)?diffusion_model\./, "")
 
+// Z-Image（Tongyi の DiT）用の LoRA。kohya 形式は lora_unet_layers_0_attention_to_k、diffusers 形式は
+// diffusion_model.layers.0.attention.to_k。SD/SDXL の LoRA（input_blocks・down_blocks・transformer_blocks）とは名前が違う
+const Z_IMAGE_LORA_KEY = /(^|[._])layers[._]\d+[._](attention[._]to_(q|k|v|out)|feed_forward[._]w[123])/
+
+/** Z-Image 用の LoRA か（学習ツールが書くメタデータか、キーの名前で判定する） */
+export const isZImageLoraHeader = (keys: string[], metadata: Record<string, unknown> = {}) => {
+  const meta = [metadata["modelspec.architecture"], metadata.ss_base_model_version]
+    .filter((value): value is string => typeof value === "string")
+    .join(" ")
+  if (/z[\s_-]?image/i.test(meta)) return true
+  return keys.some((key) => Z_IMAGE_LORA_KEY.test(key)) && !keys.some((key) => /input_blocks|down_blocks|lora_te2?_/.test(key))
+}
+
+const SD_FAMILY_BASE_MODELS = new Set(["SD1.5", "SDXL", "PONY", "ILLUSTRIOUS", "NOOBAI"])
+
 /** キーの名前から MOSS Image の拡散モデルか判定する */
 export const isMossCheckpointKeys = (keys: string[]) => {
   const stripped = new Set(keys.map(stripDiffusionPrefix))
@@ -51,11 +66,13 @@ export const validateSafetensorsHeader = (
   }
   let dataEnd = 0
   const keys: string[] = []
+  let metadata: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
     if (key === "__metadata__") {
       if (!value || typeof value !== "object" || Array.isArray(value)) {
         throw new SafetensorsError("safetensors の __metadata__ が不正です")
       }
+      metadata = value as Record<string, unknown>
       continue
     }
     const tensor = value as { dtype?: unknown; shape?: unknown; data_offsets?: unknown }
@@ -102,6 +119,14 @@ export const validateSafetensorsHeader = (
   if (isMoss && options.baseModel && options.baseModel !== "MOSS" && options.baseModel !== "OTHER") {
     throw new UserModelError(400, "BASE_MODEL_MISMATCH", "MOSS Image のモデルのようです。ベースモデルに「MOSS Image」を選んでください")
   }
+  // Z-Image の LoRA を SD/SDXL 系として登録すると、生成で SDXL のモデルに付けられて効かないまま「効く」と表示される
+  const isZImage = kind === "LORA" && isZImageLoraHeader(keys, metadata)
+  if (isZImage && options.baseModel && SD_FAMILY_BASE_MODELS.has(options.baseModel)) {
+    throw new UserModelError(400, "BASE_MODEL_MISMATCH", "Z-Image 用の LoRA のようです。ベースモデルに「Z-Image」を選んでください")
+  }
+  if (options.baseModel === "ZIMAGE" && kind !== "LORA") {
+    throw new UserModelError(400, "UNSUPPORTED_BASE_MODEL", "Z-Image はまだ LoRA だけ登録できます")
+  }
   if (kind === "CHECKPOINT" && !isMoss) {
     const missing = missingCheckpointParts(keys, options.baseModel)
     if (missing.length > 0) {
@@ -112,7 +137,7 @@ export const validateSafetensorsHeader = (
       )
     }
   }
-  return { tensorCount: keys.length, isMoss }
+  return { tensorCount: keys.length, isMoss, isZImage }
 }
 
 // SD1.5 / SDXL 系のチェックポイントに必要な部品。拡散モデルだけが正しい形の系統（MOSS・Flux・その他）は見ない

@@ -200,6 +200,7 @@ export const mapCivitaiBaseModel = (raw: string | undefined | null) => {
   if (/^Illustrious$/i.test(value)) return "ILLUSTRIOUS" as const
   if (/^NoobAI$/i.test(value)) return "NOOBAI" as const
   if (/^MOSS( Image)?$/i.test(value)) return "MOSS" as const
+  if (/^Z[\s_-]?Image/i.test(value)) return "ZIMAGE" as const
   return "OTHER" as const
 }
 
@@ -415,8 +416,9 @@ export const buildImportPlan = (model: CivitaiModel, version: CivitaiVersion) =>
     creatorUrl: creator ? `https://civitai.com/user/${encodeURIComponent(creator)}` : null,
     baseModel,
     sourceBaseModel,
-    // MOSS Image はチェックポイントだけ（LoRA は生成で使えない）
-    baseModelSupported: baseModel !== "OTHER" && !(baseModel === "MOSS" && kind === "LORA"),
+    // MOSS Image はチェックポイントだけ、Z-Image は LoRA だけ（それ以外は生成で使えない）
+    baseModelSupported:
+      baseModel !== "OTHER" && !(baseModel === "MOSS" && kind === "LORA") && !(baseModel === "ZIMAGE" && kind !== "LORA"),
     triggerWords,
     tags,
     // 画面の初期値。nsfw のモデルは R-18 を勧める（一般向けのチェックポイントにも付くので、登録者は下げられる）
@@ -517,6 +519,9 @@ export const startUserModelImport = async (
   }
   if (plan.baseModel === "MOSS" && plan.kind !== "CHECKPOINT") {
     throw bad("UNSUPPORTED_BASE_MODEL", "MOSS Image はチェックポイントだけ取り込めます（LoRA にはまだ対応していません）")
+  }
+  if (plan.baseModel === "ZIMAGE" && plan.kind !== "LORA") {
+    throw bad("UNSUPPORTED_BASE_MODEL", "Z-Image は LoRA だけ取り込めます（チェックポイントにはまだ対応していません）")
   }
   const [settings, { planType, limitBytes }] = await Promise.all([
     getUserModelSettings(deps.db),

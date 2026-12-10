@@ -222,6 +222,9 @@ export const createUserModelUpload = async (deps: UserModelDeps, input: Record<s
   if (editable.baseModel === "MOSS" && kind !== "CHECKPOINT") {
     throw bad("UNSUPPORTED_BASE_MODEL", "MOSS Image はチェックポイントだけ登録できます（LoRA にはまだ対応していません）")
   }
+  if (editable.baseModel === "ZIMAGE" && kind !== "LORA") {
+    throw bad("UNSUPPORTED_BASE_MODEL", "Z-Image は LoRA だけ登録できます（チェックポイントにはまだ対応していません）")
+  }
   const [settings, limit] = await Promise.all([
     getUserModelSettings(deps.db),
     getUserModelLimit(deps.db, userId, input.planType, deps.now),

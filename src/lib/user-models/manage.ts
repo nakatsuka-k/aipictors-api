@@ -36,6 +36,9 @@ export const updateUserModel = async (db: Db, id: string, input: Record<string, 
   if (e.baseModel === "MOSS" && row.kind !== "CHECKPOINT") {
     throw bad("UNSUPPORTED_BASE_MODEL", "MOSS Image はチェックポイントだけ選べます（LoRA にはまだ対応していません）")
   }
+  if (e.baseModel === "ZIMAGE" && row.kind !== "LORA") {
+    throw bad("UNSUPPORTED_BASE_MODEL", "Z-Image は LoRA だけ選べます（チェックポイントにはまだ対応していません）")
+  }
   // サムネイルは消せない。残っている画像があればその 1 枚目にする
   const nextSamples = e.sampleImageUrls ?? parseJsonArray(row.sample_image_urls)
   const nextThumbnailUrl =
