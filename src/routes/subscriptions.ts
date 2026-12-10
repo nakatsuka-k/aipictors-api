@@ -13,6 +13,7 @@ import { isPrepaidSubscriptionId, isStripeSubscriptionId } from "../lib/prepaid-
 import { getActivePause, pauseSubscription, toPauseResponse, unpauseSubscription } from "../lib/subscription-pause"
 import { applyStandardUpgradeOffer, getStandardUpgradeCouponId, getStandardUpgradeOffer, markStandardUpgradeOfferUsed } from "../lib/standard-upgrade-offer"
 import { sendSubscriptionCancellationEmail } from "../lib/subscription-cancellation-email"
+import { getSubscriptionBillingCurrency } from "../lib/billing-currency"
 import {
   disableSubscriptionByStripeId,
   getActiveOrRecentSubscription,
@@ -197,6 +198,21 @@ subscriptionRoutes.get("/current/:userId", async (c) => {
   // それ以外は DB の値を返し、裏で確かめる（結果は次の取得から見える）
   c.executionCtx.waitUntil(syncCurrentSubscriptionFromStripe(c.env.STRIPE_SECRET_KEY, db, current));
   return json({ error: null, data: current });
+});
+// 契約中の自動更新が請求される通貨（円か、Adaptive Pricing の現地通貨）と 1 円あたりの目安のレート。
+// プランのページ（Stripe の決済画面を通らない、次回の請求・プラン変更・未払い）で、実際に請求される通貨で金額を見せる
+subscriptionRoutes.get("/billing-currency/:userId", async (c) => {
+  if (!c.env.STRIPE_SECRET_KEY) {
+    return json({ error: null, data: null });
+  }
+  const db = await getDb(c.env);
+  const current = await getCurrentSubscription(db, c.req.param("userId"));
+  const stripeSubscriptionId = current ? getString(current, "stripe_subscription_id") : null;
+  if (!isStripeSubscriptionId(stripeSubscriptionId)) {
+    // 自動更新なしのパス・アプリのストアの契約は、この画面で請求しない
+    return json({ error: null, data: null });
+  }
+  return json({ error: null, data: await getSubscriptionBillingCurrency(c.env.STRIPE_SECRET_KEY, stripeSubscriptionId) });
 });
 // 更新の支払いに失敗して未払いのままになっている契約（Stripe 上で past_due / unpaid / incomplete）の請求書を返す。
 // プリペイドカードの残高不足などで更新できなかったユーザが、別のカードで支払い直せるようにする
@@ -721,6 +737,8 @@ subscriptionRoutes.post("/change-plan-preview", async (c) => {
       interval,
       chargedNowAmountJpy: upgradeOffer ? getPreviewTotal(previewInvoice) : getPreviewProrationAmount(previewInvoice),
       prorationDate,
+      // 実際に請求される通貨（確認の画面で、その通貨で金額を見せる）。取れなければ null
+      billing: await getSubscriptionBillingCurrency(c.env.STRIPE_SECRET_KEY, stripeSubscriptionId),
       upgradeOffer: upgradeOffer ? { offer: upgradeOffer.offer, firstMonthYen: upgradeOffer.firstMonthYen, regularYen: upgradeOffer.regularYen } : null
     }
   });
