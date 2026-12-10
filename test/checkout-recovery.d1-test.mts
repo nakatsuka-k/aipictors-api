@@ -212,10 +212,9 @@ await test("CHECKOUT_RECOVERY=0 で止まる（記録は続ける）", async () 
   assert.equal((await recovery("7010")).sessionId, sessionId)
 })
 
-await test("決済画面の支払いボタンの下の一文: 英語は現地通貨か円、パスは自動更新なし", async () => {
+await test("決済画面の支払いボタンの下の一文: 英語は円での請求、パスは自動更新なし", async () => {
   await startSubscription("7011", { locale: "en" })
   const en = calls.find((c) => c.url.includes("/checkout/sessions"))!.body.get("custom_text[submit][message]") ?? ""
-  assert.match(en, /local currency/)
   assert.match(en, /Japanese yen/)
   assert.match(en, /cancel anytime/)
   calls.length = 0
