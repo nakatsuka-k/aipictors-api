@@ -21,6 +21,7 @@ import { pictorRunRoutes } from "./routes/pictor-run"
 import { referralRoutes } from "./routes/referrals"
 import { dailyPostBonusRoutes } from "./routes/daily-post-bonus"
 import { stripeRoutes } from "./routes/stripe"
+import { studioRoutes } from "./routes/studio-compose"
 import { subscriptionRoutes } from "./routes/subscriptions"
 import { supportRoutes } from "./routes/support"
 import { translationRoutes } from "./routes/translations"
@@ -63,6 +64,7 @@ app.route("/internal/campaigns", campaignRoutes);
 app.route("/internal/analytics", analyticsRoutes);
 app.route("/internal/support", supportRoutes);
 app.route("/internal/translations", translationRoutes);
+app.route("/internal/studio", studioRoutes);
 app.route("/internal/discord", discordRoutes);
 app.route("/discord-bot", discordBotRoutes);
 app.route("/email", emailPublicRoutes);
