@@ -42,7 +42,7 @@ const cleaned = sanitizeStudioComposeBlueprint(
       { id: "chair", x: 9, y: -1, z: -9, rotation: 0, scale: 5, inFrame: false },
     ],
     people: [
-      { model: "robot", gender: "x", pose: "fly", x: 0, z: 0, facing: 0, lift: 0, sitOn: 1, tags: "smile" },
+      { model: "robot", gender: "x", pose: "fly", x: 0, z: 0, facing: 0, lift: 0, sitOn: 1, tags: "smile", poseTags: "arms up,\n one leg " },
       { model: "doll-male", gender: "boy", pose: "stand", x: 1, z: 0, facing: 30, lift: 0, sitOn: 0, tags: "" },
     ],
     camera: { angle: "drone", shot: "face", azimuth: 400, subject: 7 },
@@ -54,6 +54,8 @@ assert.deepEqual(cleaned.objects, [{ id: "chair", x: 2.5, y: 0, z: -2.1, rotatio
 assert.equal(cleaned.people[0].model, "doll")
 assert.equal(cleaned.people[0].pose, "stand")
 assert.equal(cleaned.people[0].gender, "girl")
+assert.equal(cleaned.people[0].poseTags, "arms up, one leg", "ポーズの説明タグは 1 行にして残す（ポーズ集から選ぶのに使う）")
+assert.equal(cleaned.people[1].poseTags, "", "無ければ空")
 assert.equal(cleaned.people[0].sitOn, 0, "落とした物のぶん番号を詰める")
 assert.equal(cleaned.people[1].sitOn, -1, "落とした物を指していたら座らない")
 assert.deepEqual(cleaned.camera, { angle: "eye", shot: "face", azimuth: 180, subject: -1 })

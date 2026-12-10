@@ -100,6 +100,7 @@ Text fields:
 - sceneTags: English Danbooru-style tags for place, background, time of day, weather, lighting and props, comma separated (max ~15 tags). Do not describe the people here except animals/props.
 - sceneJa: one short natural Japanese sentence describing the scene/background (場所・時間・光).
 - people[].tags: English tags for that person's appearance/expression/action (e.g. "school uniform, long hair, smile, looking back"). No count tags like 1girl.
+- people[].poseTags: 2-5 English Danbooru-style tags for the exact body pose of that person (arms, legs, torso, head; e.g. "arms up, standing on one leg, looking up", "hands on hips, leaning forward", "dancing, spread arms"). The tool picks the closest of thousands of motion-capture poses of the chosen pose type with these tags, so describe what the limbs do; "" if the pose id already says everything.
 - people[].gender: girl or boy.
 
 Use only ids from these lists.
@@ -140,10 +141,11 @@ export var buildStudioComposeSchema = (catalog) => {
             facing: { type: "NUMBER" },
             lift: { type: "NUMBER" },
             sitOn: { type: "INTEGER" },
-            tags: { type: "STRING" }
+            tags: { type: "STRING" },
+            poseTags: { type: "STRING" }
           },
-          required: ["model", "gender", "pose", "x", "z", "facing", "lift", "sitOn", "tags"],
-          propertyOrdering: ["model", "gender", "pose", "x", "z", "facing", "lift", "sitOn", "tags"]
+          required: ["model", "gender", "pose", "x", "z", "facing", "lift", "sitOn", "tags", "poseTags"],
+          propertyOrdering: ["model", "gender", "pose", "poseTags", "x", "z", "facing", "lift", "sitOn", "tags"]
         }
       },
       objects: {
@@ -230,11 +232,12 @@ export var sanitizeStudioComposeBlueprint = (raw, catalog) => {
         facing: num(item.facing, -360, 360, 0),
         lift: num(item.lift, 0, 2, 0),
         sitOn: seat,
-        tags: text(item.tags, 300)
+        tags: text(item.tags, 300),
+        poseTags: text(item.poseTags, 160).replace(/\s+/g, " ")
       }
     })
   if (people.length === 0) {
-    people.push({ model: catalog.characters[0].id, gender: "girl", pose: catalog.poses[0].id, x: 0, z: 0, facing: 0, lift: 0, sitOn: -1, tags: "" })
+    people.push({ model: catalog.characters[0].id, gender: "girl", pose: catalog.poses[0].id, x: 0, z: 0, facing: 0, lift: 0, sitOn: -1, tags: "", poseTags: "" })
   }
   var camera = source.camera && typeof source.camera === "object" ? source.camera : {}
   var subject = Number.isInteger(camera.subject) && camera.subject >= 0 && camera.subject < people.length ? camera.subject : -1
