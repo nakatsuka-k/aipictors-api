@@ -465,3 +465,45 @@ export var getAchievementSupportCounts = async (props) => {
     supportsReceived: Number(received?.n ?? 0)
   };
 };
+
+// ダッシュボードの推移グラフ向け: 指定日（JST、YYYY-MM-DD）以降に受け取った推しの回数とコイン数を日別（JST）で返す。
+// 今の推しボタン・プロフィール・過去のコメントの推しをすべて含む（1 回の推しで無料・有料が 2 行に分かれても 1 回として数える）
+export var getDailyReceivedSupports = async (props) => {
+  const fromDay = String(props.fromDay ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDay)) {
+    throw new Error("Invalid fromDay");
+  }
+  const fromUnixSeconds = Math.floor((Date.parse(`${fromDay}T00:00:00Z`) - 9 * 3600 * 1000) / 1000);
+  if (!Number.isFinite(fromUnixSeconds)) {
+    throw new Error("Invalid fromDay");
+  }
+  // recipient_user_id + week_start_date の索引を使うため、fromDay が属する週の月曜から絞る
+  const fromWeekStartDate = getSupportWeekStartDate(fromUnixSeconds);
+  const rows = await props.db.query(
+    `SELECT day,
+            COUNT(*) AS count,
+            COALESCE(SUM(coin_amount), 0) AS coin_amount,
+            COALESCE(SUM(pt_amount), 0) AS pt_amount
+       FROM (
+         SELECT date(MIN(created_at) + 32400, 'unixepoch') AS day,
+                SUM(coin_amount) AS coin_amount,
+                SUM(pt_amount) AS pt_amount
+           FROM coin_support_transfers
+          WHERE recipient_user_id = $1
+            AND week_start_date >= $2
+            AND created_at >= $3
+          GROUP BY ${supportKeySql}
+       )
+      GROUP BY day
+      ORDER BY day ASC`,
+    [props.userId, fromWeekStartDate, fromUnixSeconds]
+  );
+  return {
+    items: rows.map((row) => ({
+      day: String(row.day),
+      count: Number(row.count ?? 0),
+      coinAmount: Number(row.coin_amount ?? 0),
+      ptAmount: Number(row.pt_amount ?? 0),
+    })),
+  };
+};

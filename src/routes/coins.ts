@@ -8,7 +8,7 @@ import { workIdFromSupportSource } from "../lib/creator-payouts/config"
 import { notifySupportReceived } from "../lib/coin-support/notify"
 import { checkSupportMessage, saveSupportMessage } from "../lib/coin-support/message"
 import { requireInternalAuth } from "../lib/auth"
-import { getAchievementSupportCounts, getSupportAvailableWeekStartDates, getSupportPeriodRanking, getSupportSummary, getSupportTotals, getSupportWeeklyRanking, grantSupportCoinsAdmin, revertSupportTransferBySource, transferSupportCoins } from "../lib/coin-support"
+import { getAchievementSupportCounts, getDailyReceivedSupports, getSupportAvailableWeekStartDates, getSupportPeriodRanking, getSupportSummary, getSupportTotals, getSupportWeeklyRanking, grantSupportCoinsAdmin, revertSupportTransferBySource, transferSupportCoins } from "../lib/coin-support"
 import { getGeminiAllowance } from "../lib/gemini-allowance";
 import { isImageGenerationCoinReason, isPremiumCoinGenerationDisabled } from "../lib/coins/generation-setting"
 import { adminAdjustCoins, applyCoinDelta, consumeCoins, ensureInitialCoinGrant, getAdminCoinHistory, getCoinSummary, getConsumedCoinBreakdownBySource } from "../lib/coins"
@@ -581,6 +581,20 @@ coinsRoutes.get("/support/achievement-counts/:userId", async (c) => {
   const db = await getDb(c.env);
   const counts = await getAchievementSupportCounts({ db, userId: c.req.param("userId") });
   return json({ error: null, data: counts });
+});
+// ダッシュボードの推移グラフ用: 指定日（JST、YYYY-MM-DD）以降に受け取った推しの日別集計
+coinsRoutes.get("/support/daily-received/:userId", async (c) => {
+  const fromDay = c.req.query("fromDay")?.trim() ?? "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDay)) {
+    return json({ error: "fromDay (YYYY-MM-DD) is required" }, 400);
+  }
+  const db = await getDb(c.env);
+  const result = await getDailyReceivedSupports({
+    db,
+    userId: c.req.param("userId"),
+    fromDay,
+  });
+  return json({ error: null, data: result });
 });
 coinsRoutes.get("/support/summary/:userId", async (c) => {
   const db = await getDb(c.env);
