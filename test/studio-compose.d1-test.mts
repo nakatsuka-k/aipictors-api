@@ -5,8 +5,9 @@ import { createTestD1 } from "./d1.mts"
 
 const API = process.env.API_SRC ?? new URL("../src", import.meta.url).pathname
 const { studioRoutes } = await import(`${API}/routes/studio-compose.ts`)
-const { sanitizeStudioComposeBlueprint, parseStudioComposeCatalog, buildStudioComposeSchema, STUDIO_COMPOSE_MODEL } =
+const { sanitizeStudioComposeBlueprint, parseStudioComposeCatalog, buildStudioComposeSchema, STUDIO_COMPOSE_MODEL, studioComposeSettings } =
   await import(`${API}/lib/studio-compose.ts`)
+const coins = await import(`${API}/lib/coins.ts`)
 
 const catalog = {
   characters: [{ id: "doll", note: "female mannequin" }, { id: "doll-male", note: "male mannequin" }],
@@ -62,6 +63,7 @@ const env = { DB: d1.DB, GENLOG: d1.GENLOG, INTERNAL_API_TOKEN: "internal", GEMI
 const app = new Hono()
 app.route("/internal/studio", studioRoutes)
 let geminiOk = true
+let geminiPeople: unknown[] | null = null
 let lastGeminiBody: any = null
 const realFetch = globalThis.fetch
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -80,7 +82,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
                   sceneTags: "classroom",
                   sceneJa: "教室",
                   objects: [{ id: "chair", x: 0, y: 0, z: 0, rotation: 0, scale: 1, inFrame: true }],
-                  people: [{ model: "doll", gender: "girl", pose: "chair", x: 0, z: 0, facing: 0, lift: 0, sitOn: 0, tags: "smile" }],
+                  people: geminiPeople ?? [{ model: "doll", gender: "girl", pose: "chair", x: 0, z: 0, facing: 0, lift: 0, sitOn: 0, tags: "smile" }],
                   camera: { angle: "high", shot: "knee", azimuth: 10, subject: 0 },
                 }),
               },
@@ -103,40 +105,92 @@ const post = async (body: Record<string, unknown>) => {
   return { status: res.status, json: (await res.json()) as any }
 }
 
+const ledger = (u: string) =>
+  d1.db.query(`SELECT coin_type, delta, kind, reason, source FROM coin_ledger WHERE user_id = $1 AND kind <> 'DAILY_GRANT' ORDER BY id`, [u])
+const balance = async (u: string) => (await coins.getCoinSummary(d1.db, u, {})).totalBalance
+const usageOf = async (u: string) => {
+  const res = await app.request(`/internal/studio/compose/usage/${u}`, { headers: { authorization: "Bearer internal" } }, env)
+  return ((await res.json()) as any).data
+}
+
 try {
+  assert.deepEqual(studioComposeSettings, { costCoins: 3, dailyLimitByPlan: { FREE: 5, LITE: 20, STANDARD: 40, PREMIUM: 80 } })
   assert.equal((await post({ userId: "u1", text: "", catalog })).status, 400)
   assert.equal((await post({ userId: "u1", text: "あ".repeat(301), catalog })).status, 400)
   assert.equal((await post({ userId: "u1", text: "教室", catalog: {} })).status, 400)
 
+  // コインが無ければ 402、回数は数えない（その日の日次コインを受け取ってから全部使っておく）
+  await coins.consumeCoins({ db: d1.db, userId: "poor", amount: 1, reason: "test" })
+  const rest = await balance("poor")
+  if (rest > 0) await coins.consumeCoins({ db: d1.db, userId: "poor", amount: rest, reason: "test" })
+  assert.equal(await balance("poor"), 0)
+  const poor = await post({ userId: "poor", text: "教室", catalog })
+  assert.equal(poor.status, 402)
+  assert.equal(poor.json.code, "coins")
+  assert.equal((await usageOf("poor")).used, 0)
+
+  // プレミアムコイン 10 枚（フリーは日次の付与だけ。無料プランの日次は 0 のことがあるので、プレミアムで確かめる）
+  await coins.grantCoins({ db: d1.db, userId: "u1", freeCoins: 0, premiumCoins: 10, kind: "GRANT", reason: "test", now: Math.floor(Date.now() / 1000) })
+  // 消費のときに今日の日次コインが付くので、先に 1 枚使って付けておく
+  await coins.consumeCoins({ db: d1.db, userId: "u1", amount: 1, reason: "test", source: "test" })
+  const before = await balance("u1")
   const ok = await post({ userId: "u1", text: "夕方の教室で座る女の子", aspect: 0.75, catalog })
   assert.equal(ok.status, 200)
   assert.equal(ok.json.data.blueprint.template, "classroom")
   assert.equal(ok.json.data.blueprint.people[0].sitOn, 0)
   assert.deepEqual(ok.json.data.tokens, { input: 2100, output: 300 })
-  assert.equal(ok.json.data.usage.limit, 20, "無料は 1 日 20 回")
+  assert.equal(ok.json.data.usage.limit, 5, "無料は 1 日 5 回")
   assert.equal(ok.json.data.usage.used, 1)
+  assert.equal(ok.json.data.usage.costCoins, 3)
+  assert.equal(ok.json.data.coins.freeSpent + ok.json.data.coins.premiumSpent, 3)
+  assert.equal(await balance("u1"), before - 3, "3 コイン減る")
+  const consumed = (await ledger("u1")).filter((row: any) => row.kind === "CONSUME" && row.source !== "test")
+  assert.deepEqual(consumed.map((row: any) => [row.reason, row.source]), [["AIで構図", "studio_compose"]])
   assert.equal(lastGeminiBody.generationConfig.responseMimeType, "application/json")
   assert.ok(lastGeminiBody.contents[0].parts[0].text.includes("夕方の教室で座る女の子"))
 
-  // 失敗したら数えない
+  // AI が失敗したらコインを返し、回数も戻す
   geminiOk = false
   const failed = await post({ userId: "u1", text: "公園", catalog })
   assert.equal(failed.status, 502)
   geminiOk = true
-  const usageRes = await app.request("/internal/studio/compose/usage/u1", { headers: { authorization: "Bearer internal" } }, env)
-  const usage = ((await usageRes.json()) as any).data
-  assert.equal(usage.used, 1)
+  assert.equal(await balance("u1"), before - 3, "失敗した分は返す")
+  assert.equal((await usageOf("u1")).used, 1)
+  const refunds = (await ledger("u1")).filter((row: any) => row.source === "studio_compose_refund")
+  assert.equal(refunds.reduce((sum: number, row: any) => sum + row.delta, 0), 3)
+
+  // 使えない答え（人物がいない）も失敗にしてコインを返す
+  geminiPeople = []
+  const invalid = await post({ userId: "u1", text: "公園", catalog })
+  assert.equal(invalid.status, 502)
+  geminiPeople = null
+  assert.equal(await balance("u1"), before - 3)
 
   // トークン数が残る
   const row = await d1.db.queryOne("SELECT count, input_tokens, output_tokens FROM studio_compose_usage WHERE user_id = 'u1'")
   assert.deepEqual({ ...row }, { count: 1, input_tokens: 2100, output_tokens: 300 })
 
-  // 上限
-  await d1.db.execute("UPDATE studio_compose_usage SET count = 20 WHERE user_id = 'u1'")
+  // 上限（コインは使わない）
+  await d1.db.execute("UPDATE studio_compose_usage SET count = 5 WHERE user_id = 'u1'")
+  const balanceAtLimit = await balance("u1")
   const limited = await post({ userId: "u1", text: "公園", catalog })
   assert.equal(limited.status, 429)
   assert.equal(limited.json.code, "limit")
   assert.equal(limited.json.data.usage.remaining, 0)
+  assert.equal(await balance("u1"), balanceAtLimit)
+
+  // 同時に押しても上限を超えない（残り 2 回に 6 回同時）
+  await coins.grantCoins({ db: d1.db, userId: "u2", freeCoins: 0, premiumCoins: 100, kind: "GRANT", reason: "test", now: Math.floor(Date.now() / 1000) })
+  await coins.consumeCoins({ db: d1.db, userId: "u2", amount: 1, reason: "test", source: "test" })
+  const u2Before = await balance("u2")
+  await d1.db.execute(
+    "INSERT INTO studio_compose_usage(user_id, day, count, updated_at) VALUES ('u2', $1, 3, 0)",
+    [new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10)],
+  )
+  const burst = await Promise.all(Array.from({ length: 6 }, () => post({ userId: "u2", text: "公園", catalog })))
+  assert.equal(burst.filter((r) => r.status === 200).length, 2)
+  assert.equal((await usageOf("u2")).used, 5)
+  assert.equal(await balance("u2"), u2Before - 6)
 
   // 内部トークンが無ければ断る
   const denied = await app.request("/internal/studio/compose", { method: "POST", body: "{}" }, env)

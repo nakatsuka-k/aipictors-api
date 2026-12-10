@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { consumeCoins, grantCoins } from "./coins"
 import { resolveCoinPlanType } from "./daily-coins"
 import { getNow } from "./db"
 
@@ -11,13 +12,26 @@ import { getNow } from "./db"
 /** 入力の文字数 */
 export var STUDIO_COMPOSE_MAX_TEXT = 300
 
-/** 1 日（日本時間）に使える回数。無料・有料（ライト以上） */
-export var studioComposeDailyLimitByPlan = {
-  FREE: 20,
-  LITE: 100,
-  STANDARD: 100,
-  PREMIUM: 100
+/**
+ * 料金と 1 日（日本時間）の回数（仮の値。変えるときはここだけ。サイトの表示はこの API の値を出す）
+ * 原価は 1 回 約 0.18 円（Flash-Lite、入力 約 2,250・出力 約 420 トークン）
+ */
+export var studioComposeSettings = {
+  /** 1 回のコイン（フリーコインから先に使う。「生成にプレミアムコインを使わない」設定ならフリーだけ） */
+  costCoins: 3,
+  dailyLimitByPlan: {
+    FREE: 5,
+    LITE: 20,
+    STANDARD: 40,
+    PREMIUM: 80
+  }
 }
+
+export var studioComposeDailyLimitByPlan = studioComposeSettings.dailyLimitByPlan
+
+/** コインの台帳に残す名前（履歴に「AIで構図」と出る） */
+export var STUDIO_COMPOSE_COIN_REASON = "AIで構図"
+export var STUDIO_COMPOSE_COIN_SOURCE = "studio_compose"
 
 // いちばん安い Flash-Lite（AGENTS.md「AI モデルの費用」）。ほかのモデルに変えない
 export var STUDIO_COMPOSE_MODEL = "gemini-3.1-flash-lite"
@@ -237,6 +251,15 @@ export var sanitizeStudioComposeBlueprint = (raw, catalog) => {
   }
 }
 
+/** 答えが設計図として使えるか（知っているモデル・ポーズの人物が 1 人以上、カメラがある） */
+export var isUsableBlueprint = (raw, catalog) => {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.people)) return false
+  if (!raw.camera || typeof raw.camera !== "object") return false
+  var poses = new Set(catalog.poses.map((item) => item.id))
+  var models = new Set(catalog.characters.map((item) => item.id))
+  return raw.people.some((item) => item && poses.has(item.pose) && models.has(item.model))
+}
+
 /**
  * Gemini で設計図を作る
  * @returns { blueprint, inputTokens, outputTokens, model }
@@ -267,6 +290,8 @@ export var generateStudioComposeBlueprint = async (props) => {
   var json = await response.json()
   var body = json.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? ""
   var parsed = JSON.parse(body)
+  // 人物が 1 人もいない・カメラが無いなど、設計図になっていない答えは失敗にする（コインは返す）
+  if (!isUsableBlueprint(parsed, catalog)) throw new Error("invalid blueprint")
   return {
     blueprint: sanitizeStudioComposeBlueprint(parsed, catalog),
     inputTokens: Number(json.usageMetadata?.promptTokenCount ?? 0),
@@ -275,25 +300,66 @@ export var generateStudioComposeBlueprint = async (props) => {
   }
 }
 
-/** 今日の回数と上限 */
+/** 今日の回数と上限・1 回のコイン */
 export var getStudioComposeUsage = async (db, userId, now = getNow()) => {
   var [planType, row] = await Promise.all([
     resolveCoinPlanType(db, userId, null, now),
     db.queryOne("SELECT count FROM studio_compose_usage WHERE user_id = $1 AND day = $2", [userId, toJstDay(now)])
   ])
-  var limit = studioComposeDailyLimitByPlan[planType] ?? studioComposeDailyLimitByPlan.FREE
+  var limit = studioComposeSettings.dailyLimitByPlan[planType] ?? studioComposeSettings.dailyLimitByPlan.FREE
   var used = Number(row?.count ?? 0)
-  return { planType, limit, used, remaining: Math.max(0, limit - used) }
+  return { planType, limit, used, remaining: Math.max(0, limit - used), costCoins: studioComposeSettings.costCoins }
 }
 
-/** 1 回分を数える（呼ぶ前に数え、失敗したら戻す） */
+/**
+ * 今日の 1 回分を取る（上限より少ないときだけ 1 増やす。同時に押されても上限を超えない）
+ * @returns 取れたら true
+ */
+export var reserveStudioComposeSlot = async (db, props) => {
+  var now = props.now ?? getNow()
+  var rows = await db.query(
+    `INSERT INTO studio_compose_usage(user_id, day, count, input_tokens, output_tokens, updated_at)
+     VALUES ($1, $2, 1, 0, 0, $3)
+     ON CONFLICT (user_id, day) DO UPDATE SET count = studio_compose_usage.count + 1, updated_at = excluded.updated_at
+       WHERE studio_compose_usage.count < $4
+     RETURNING count`,
+    [props.userId, toJstDay(now), now, props.limit]
+  )
+  return rows.length > 0 && Number(rows[0].count) <= props.limit
+}
+
+/** 1 回分のコインを使う（台帳に「AIで構図」で残る） */
+export var consumeStudioComposeCoins = (db, props) =>
+  consumeCoins({
+    db,
+    userId: props.userId,
+    amount: studioComposeSettings.costCoins,
+    reason: STUDIO_COMPOSE_COIN_REASON,
+    source: STUDIO_COMPOSE_COIN_SOURCE,
+    freeOnly: props.freeOnly === true
+  })
+
+/** 失敗したときにコインを返す（使った種類のまま。フリーは今日の 24:00 まで＝元の日次コインと同じ） */
+export var refundStudioComposeCoins = async (db, props) => {
+  var now = props.now ?? getNow()
+  var reason = "AIで構図の返却（構図を作れなかった）"
+  var source = "studio_compose_refund"
+  if (props.premiumSpent > 0) {
+    await grantCoins({ db, userId: props.userId, freeCoins: 0, premiumCoins: props.premiumSpent, kind: "GRANT", reason, source, now })
+  }
+  if (props.freeSpent > 0) {
+    await grantCoins({ db, userId: props.userId, freeCoins: props.freeSpent, premiumCoins: 0, kind: "GRANT", reason, source, now })
+  }
+}
+
+/** 回数・トークン数を足す（count は戻すときに -1） */
 export var addStudioComposeUsage = async (db, props) => {
   var now = props.now ?? getNow()
   await db.execute(
     `INSERT INTO studio_compose_usage(user_id, day, count, input_tokens, output_tokens, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (user_id, day) DO UPDATE SET
-       count = studio_compose_usage.count + excluded.count,
+       count = max(0, studio_compose_usage.count + excluded.count),
        input_tokens = studio_compose_usage.input_tokens + excluded.input_tokens,
        output_tokens = studio_compose_usage.output_tokens + excluded.output_tokens,
        updated_at = excluded.updated_at`,
