@@ -16,6 +16,23 @@ import { grantReferralPaidReward } from "../lib/referrals"
 import { markTrialConverted, markTrialEnded, startTrial } from "../lib/subscription-trial"
 import { handleKreatorflowWebhook } from "../lib/kreatorflow-video"
 import { getGenlogDb } from "../lib/db"
+// 先に webhook_events に行を入れて取る（INSERT OR IGNORE）。取れた配信だけ処理する。
+// 同じイベントが同時に・再送で届いても 2 回処理しない（SELECT してから処理して最後に INSERT する方式だとすり抜ける）
+export var claimWebhookEvent = async (db, eventId, type) => {
+  const result = await db.executeResult(
+    "INSERT OR IGNORE INTO webhook_events(event_id, type, processed_at) VALUES ($1, $2, $3)",
+    [eventId, type, getNow()]
+  );
+  return result.rowCount === 1;
+};
+// 処理が失敗したら取った行を消す。Stripe の再送で処理し直せるようにする
+export var releaseWebhookEvent = async (db, eventId) => {
+  try {
+    await db.execute("DELETE FROM webhook_events WHERE event_id = $1", [eventId]);
+  } catch (error) {
+    console.error(JSON.stringify({ event: "webhook.release_failed", eventId, error: String(error?.message ?? error) }));
+  }
+};
 export var getStringByKeys = (record, keys) => {
   for (const key of keys) {
     const value = getString(record, key);
@@ -116,13 +133,10 @@ webhookRoutes.post("/stripe/premium-coins", async (c) => {
   }
   const event = JSON.parse(payload);
   const dedupKey = `premium-coins:${event.id}`;
-  const existing = await db.queryOne(
-    "SELECT event_id FROM webhook_events WHERE event_id = $1",
-    [dedupKey]
-  );
-  if (existing) {
+  if (!(await claimWebhookEvent(db, dedupKey, event.type))) {
     return json({ error: null, data: { deduplicated: true } });
   }
+  try {
   const object2 = event.data.object;
   // コンビニ払いなど後から支払う方法では、checkout.session.completed の時点ではまだ払われていない（payment_status = unpaid）。
   // 支払われたとき（completed で paid、または後で届く async_payment_succeeded）だけコインやパスを付ける
@@ -193,10 +207,10 @@ webhookRoutes.post("/stripe/premium-coins", async (c) => {
       }
     }
   }
-  await db.execute(
-    "INSERT INTO webhook_events(event_id, type, processed_at) VALUES ($1, $2, $3)",
-    [dedupKey, event.type, getNow()]
-  );
+  } catch (error) {
+    await releaseWebhookEvent(db, dedupKey);
+    throw error;
+  }
   return json({ error: null, data: true });
 });
 // Stripe Connect（クリエイター報酬の連結アカウント）の webhook。連結アカウントのイベントを受ける設定（connect=true）の宛先
@@ -217,10 +231,10 @@ webhookRoutes.post("/stripe/connect", async (c) => {
   }
   const event = JSON.parse(payload);
   const dedupKey = `connect:${event.id}`;
-  const existing = await db.queryOne("SELECT event_id FROM webhook_events WHERE event_id = $1", [dedupKey]);
-  if (existing) {
+  if (!(await claimWebhookEvent(db, dedupKey, event.type))) {
     return json({ error: null, data: { deduplicated: true } });
   }
+  try {
   if (event.type === "account.updated") {
     await applyAccountUpdated({ db, account: event.data.object, livemode: event.livemode === true });
   }
@@ -228,7 +242,10 @@ webhookRoutes.post("/stripe/connect", async (c) => {
   if (event.type === "payout.failed") {
     console.log(JSON.stringify({ event: "creator_payouts.bank_payout_failed", account: event.account, code: event.data?.object?.failure_code ?? null }));
   }
-  await db.execute("INSERT INTO webhook_events(event_id, type, processed_at) VALUES ($1, $2, $3)", [dedupKey, event.type, getNow()]);
+  } catch (error) {
+    await releaseWebhookEvent(db, dedupKey);
+    throw error;
+  }
   return json({ error: null, data: true });
 });
 webhookRoutes.post("/stripe", async (c) => {
@@ -251,13 +268,10 @@ webhookRoutes.post("/stripe", async (c) => {
   }
   const event = JSON.parse(payload);
   const dedupKey = `stripe:${event.id}`;
-  const existing = await db.queryOne(
-    "SELECT event_id FROM webhook_events WHERE event_id = $1",
-    [dedupKey]
-  );
-  if (existing) {
+  if (!(await claimWebhookEvent(db, dedupKey, event.type))) {
     return json({ error: null, data: { deduplicated: true } });
   }
+  try {
   const object2 = event.data.object;
   if (event.type === "checkout.session.completed") {
     const metadata = object2.metadata ?? {};
@@ -436,10 +450,9 @@ webhookRoutes.post("/stripe", async (c) => {
   if (event.type === "customer.subscription.trial_will_end") {
     console.log(JSON.stringify({ event: "trial.reminder", subscriptionId: getString(object2, "id"), sent: false, skipped: "disabled" }));
   }
-  await db.execute("INSERT INTO webhook_events(event_id, type, processed_at) VALUES ($1, $2, $3)", [
-    dedupKey,
-    event.type,
-    getNow()
-  ]);
+  } catch (error) {
+    await releaseWebhookEvent(db, dedupKey);
+    throw error;
+  }
   return json({ error: null, data: true });
 });
