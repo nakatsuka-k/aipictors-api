@@ -19,6 +19,8 @@ import {
   getUserModelFileResponse,
   listMyUserModels,
   listUserModels,
+  listFavoriteUserModels,
+  setUserModelFavorite,
   markUserModelUsed,
   publishUserModel,
   updateUserModel,
@@ -284,6 +286,24 @@ export const createUserModelsRoutes = (
     handle(async (c) => {
       const { db, now } = await getDeps(c)
       return enableUserModel(db, param(c, "id"), now)
+    }),
+  )
+
+  // お気に入りのモデル（モデルライブラリの星）。/:id より前に置く
+  routes.get(
+    "/favorites/:userId",
+    handle(async (c) => {
+      const { db } = await getDeps(c)
+      return listFavoriteUserModels(db, param(c, "userId"))
+    }),
+  )
+
+  routes.post(
+    "/:id/favorite",
+    handle(async (c) => {
+      const { db, now } = await getDeps(c)
+      const body = await readJson(c)
+      return setUserModelFavorite(db, param(c, "id"), body.userId, body.favorite, now)
     }),
   )
 
