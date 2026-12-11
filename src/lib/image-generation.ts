@@ -1,4 +1,15 @@
 // @ts-nocheck -- 本番バンドル (aipictors-api 2026-06-20) から復元。型は順次付け直す
+// 一覧の take / skip: NaN・負の数・大きすぎる値で重い問い合わせにならないよう丸める（take は最大 100、skip は最大 10000）
+export var MAX_TAKE = 100;
+export var MAX_SKIP = 10000;
+export var clampTake = (value) => {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) ? Math.min(Math.max(n, 0), MAX_TAKE) : MAX_TAKE;
+};
+export var clampSkip = (value) => {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) ? Math.min(Math.max(n, 0), MAX_SKIP) : 0;
+};
 export var generatedQueueColumns = `
   id,
   user_id AS "userId",
@@ -251,8 +262,8 @@ export var listImageGenerationTasksForUser = async (db, args) => {
     params.push(args.where.uuids);
     conditions.push(`uuid IN (SELECT value FROM json_each($${params.length}))`);
   }
-  params.push(args.take);
-  params.push(args.skip);
+  params.push(clampTake(args.take));
+  params.push(clampSkip(args.skip));
   return db.query(
     `SELECT ${generatedQueueColumns}
        FROM ${USER_STATUS_INDEXED_QUEUES}
@@ -311,8 +322,8 @@ export var listImageGenerationResultsForUser = async (db, args) => {
     params.push(args.where.nanoids);
     conditions.push(`nanoid IN (SELECT value FROM json_each($${params.length}))`);
   }
-  params.push(args.take);
-  params.push(args.skip);
+  params.push(clampTake(args.take));
+  params.push(clampSkip(args.skip));
   return db.query(
     `SELECT ${imageGenerationResultColumns}
        FROM image_generation_results
@@ -657,8 +668,8 @@ export var sumImageGenerationTaskCostsForUserSince = async (db, userId, since, s
 };
 export var listImageGenerationResults = async (db, input) => {
   const { params, whereSql } = buildResultQuery(input);
-  params.push(input.take);
-  params.push(input.skip);
+  params.push(clampTake(input.take));
+  params.push(clampSkip(input.skip));
   return db.query(
     `SELECT ${imageGenerationResultColumns}
        FROM image_generation_results
