@@ -12,6 +12,8 @@ export var grantCoins = async (props) => {
   const expiresAt = props.expiresAt === void 0 ? getJstExpirationAt(props.now) : props.expiresAt;
   // プレミアムコインは日次失効させない（返却・管理付与で当日24:00期限になっていた）。期限を明示したときだけ使う
   const premiumExpiresAt = props.expiresAt === void 0 ? null : props.expiresAt;
+  // フリーだけ別の期限にしたいとき（プレミアムは期限なしのまま、フリーとプレミアムを 1 つの batch で付けるため）
+  const freeExpiresAt = props.freeExpiresAt === void 0 ? expiresAt : props.freeExpiresAt;
   // D1: 1 つのトランザクション（batch）で残高・ロット・台帳をまとめて書く
   const params = [
     props.userId,
@@ -21,7 +23,7 @@ export var grantCoins = async (props) => {
     props.kind,
     props.reason ?? null,
     props.source ?? null,
-    expiresAt,
+    freeExpiresAt,
     premiumExpiresAt,
     // アプリ内課金のコインは STORE_PURCHASE。有料（おまけでない）の割合を残す（クリエイター報酬の対象を決める）
     props.sourceKind === "STORE_PURCHASE" ? "STORE_PURCHASE" : "SYSTEM",

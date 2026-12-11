@@ -240,6 +240,44 @@ assert.equal((await task(w.body.data.nanoid)).status, "wait")
 busy = false
 await setStatus(w.body.data.nanoid, "canceled")
 
+// 通信の失敗（タイムアウトなど）は wait に戻してやり直し、3 回で失敗にしてコインを返す。429 は試行に数えない
+await d1.genlog.execute("UPDATE video_generation_tasks SET status = 'done' WHERE status IN ('wait','generating')")
+const flaky = await create("1", { useFreeSlot: false })
+const flakyNano = flaky.body.data.nanoid
+const beforeFlaky = await net("1")
+const throwingDeps = { ...deps(), fetchImpl: async () => { throw new Error("timeout") } }
+for (let i = 1; i <= 3; i++) {
+  await gv.dispatchGrokVideos(throwingDeps)
+  assert.equal((await task(flakyNano)).status, "wait", `通信失敗 ${i} 回目は wait に戻す`)
+  assert.equal(Number((await task(flakyNano)).attempts), i)
+}
+await gv.dispatchGrokVideos(throwingDeps)
+row = await task(flakyNano)
+assert.equal(row.status, "error"); assert.equal(row.provider_error, "dispatch_attempts_exceeded")
+assert.equal(await net("1"), beforeFlaky - 100, "3 回で失敗にして、引いたコインを返す")
+busy = true
+const calm = (await create("1", { useFreeSlot: false })).body.data.nanoid
+for (let i = 0; i < 5; i++) await gv.dispatchGrokVideos(deps())
+assert.equal((await task(calm)).status, "wait", "429 は何度でも待つ")
+assert.equal(Number((await task(calm)).attempts), 0)
+busy = false
+await setStatus(calm, "canceled")
+
+// 返却はプレミアムとフリーを 1 回で付ける（どちらも付くか、どちらも付かない）
+{
+  const rn = "refundboth"
+  await d1.genlog.execute(
+    `INSERT INTO video_generation_tasks(nanoid, user_id, mode, quality, duration_sec, width, height, status, engine, coin_consumed, free_spent, premium_spent) VALUES ($1, '7', 't2v', 'normal', 5, 1280, 720, 'error', 'grok', 1, 30, 70)`,
+    [rn],
+  )
+  assert.equal(await vg.refundVideoGenerationTask({ db, genlog: d1.genlog, now }, rn, "テスト"), true)
+  assert.equal(await vg.refundVideoGenerationTask({ db, genlog: d1.genlog, now }, rn, "テスト"), false)
+  const lots = await db.query("SELECT coin_type, remaining, expires_at FROM coin_lots WHERE user_id = '7' ORDER BY coin_type")
+  assert.deepEqual(lots.map((l) => [l.coin_type, Number(l.remaining)]), [["FREE", 30], ["PREMIUM", 70]])
+  assert.equal(lots.find((l) => l.coin_type === "PREMIUM").expires_at, null)
+  assert.equal(Number(lots.find((l) => l.coin_type === "FREE").expires_at), now + 7 * 86400)
+}
+
 // 画像から: 画像を確かめるまで送らない。G 以外は error・返却。画像は URL のまま渡す
 await premium("6", 1000); await addPlan("6", "LITE")
 const imgOkRes = (await create("6", { mode: "i2v", startImageUrl: "https://generative-files.aipictors.com/ok.png", prompt: "", useFreeSlot: false })).body.data

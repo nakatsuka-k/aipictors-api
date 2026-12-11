@@ -243,16 +243,14 @@ export const refundVideoGenerationTask = async (deps: { db; genlog; now: number 
   return true
 }
 
+// プレミアムとフリーは 1 回の grantCoins（1 つの batch）で付ける。別々に付けると、片方だけ付いて失敗したあとの
+// やり直しでもう片方が二重に付く（プレミアムは期限なし、フリーは 7 日）
 const refundCoins = async (db, userId: string, free: number, premium: number, now: number, reason: string) => {
-  if (premium > 0) {
-    await grantCoins({ db, userId, freeCoins: 0, premiumCoins: premium, kind: "GRANT", reason: `動画生成の返却（${reason}）`, source: "video_generation_refund", now })
-  }
-  if (free > 0) {
-    await grantCoins({
-      db, userId, freeCoins: free, premiumCoins: 0, kind: "GRANT", reason: `動画生成の返却（${reason}）`, source: "video_generation_refund", now,
-      expiresAt: now + 7 * 86400,
-    })
-  }
+  if (premium <= 0 && free <= 0) return
+  await grantCoins({
+    db, userId, freeCoins: Math.max(0, free), premiumCoins: Math.max(0, premium), kind: "GRANT", reason: `動画生成の返却（${reason}）`, source: "video_generation_refund", now,
+    freeExpiresAt: now + 7 * 86400,
+  })
 }
 
 /** error になった依頼のコインを返す（一覧を取るたびに、この人の分だけ。最近 50 件の範囲） */

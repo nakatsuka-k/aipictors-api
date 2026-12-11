@@ -13,6 +13,8 @@ export const GROK_VIDEO_MODEL = { normal: "grok-imagine-video-1.5-lite", pro: "g
 export const GROK_VIDEO_RESOLUTION = { normal: "720p", pro: "1080p" }
 /** 同時に生成中にしておく本数の上限（xAI は 1 秒 10 件まで受ける。費用の暴走を防ぐための上限） */
 const MAX_IN_FLIGHT = 8
+/** 送る試行の上限（超えたら失敗にして返す） */
+const MAX_DISPATCH_ATTEMPTS = 3
 /** 生成中のまま、これを過ぎたら打ち切って返す（ふつう 30〜60 秒） */
 const STALE_GENERATING_SEC = 15 * 60
 const PUBLIC_FILES_BASE = "https://generative-files.aipictors.com"
@@ -96,7 +98,21 @@ export const dispatchGrokVideos = async (deps: { db; genlog; env; now: number; f
       [toUtcText(now)],
     )
     if (!task) break
-    const res = await xaiFetch(env, "/v1/videos/generations", { method: "POST", body: JSON.stringify(await buildRequest(task)) }, deps.fetchImpl)
+    // 送れないままやり直しが続く依頼は 3 回で失敗にしてコインを返す（kreatorflow-video.ts と同じ）。1 回ごとに attempts が増える
+    if (Number(task.attempts) > MAX_DISPATCH_ATTEMPTS) {
+      log("attempts_exceeded", { nanoid: task.nanoid, attempts: Number(task.attempts) })
+      await finishError(deps, task, grokFriendlyError("failed"), "dispatch_attempts_exceeded")
+      continue
+    }
+    let res
+    try {
+      res = await xaiFetch(env, "/v1/videos/generations", { method: "POST", body: JSON.stringify(await buildRequest(task)) }, deps.fetchImpl)
+    } catch (e) {
+      // タイムアウト・通信の失敗: wait に戻して次の機会に（xAI 側に届いていた場合に備え、3 回までで止める）
+      log("dispatch_error", { nanoid: task.nanoid, attempts: Number(task.attempts), error: String(e).slice(0, 200) })
+      await genlog.execute(`UPDATE video_generation_tasks SET status = 'wait', started_at = NULL WHERE id = $1 AND status = 'generating'`, [task.id])
+      break
+    }
     const requestId = res.body?.request_id
     if (res.ok && requestId) {
       await genlog.execute(`UPDATE video_generation_tasks SET provider_job_id = $2 WHERE id = $1`, [task.id, requestId])
@@ -108,7 +124,12 @@ export const dispatchGrokVideos = async (deps: { db; genlog; env; now: number; f
     log("dispatch_failed", { nanoid: task.nanoid, status: res.status, error: errorText(res.body) })
     // 429・5xx・鍵の問題（401）・残高（402）は一時的: wait に戻して次の機会に
     if (res.status === 429 || res.status >= 500 || res.status === 401 || res.status === 402) {
-      await genlog.execute(`UPDATE video_generation_tasks SET status = 'wait', started_at = NULL WHERE id = $1 AND status = 'generating'`, [task.id])
+      // 鍵・残高・混雑（401/402/429）は送れていないので試行に数えない（長く続いても失敗にしない）。5xx は届いたかもしれないので数える
+      const notSent = res.status === 401 || res.status === 402 || res.status === 429
+      await genlog.execute(
+        `UPDATE video_generation_tasks SET status = 'wait', started_at = NULL, attempts = CASE WHEN $2 = 1 AND attempts > 0 THEN attempts - 1 ELSE attempts END WHERE id = $1 AND status = 'generating'`,
+        [task.id, notSent ? 1 : 0],
+      )
       if (res.status === 401 || res.status === 402) log("needs_attention", { status: res.status })
       break
     }
