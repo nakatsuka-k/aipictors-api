@@ -1,5 +1,6 @@
 // @ts-nocheck -- 本番バンドル (aipictors-api 2026-06-20) から復元。型は順次付け直す
 // サブスクの Stripe API 呼び出しと応答の読み取り
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getArray, getNumber, getRecord, getString } from "./record-fields"
 export var stripeProductIdByPassType = {
   PREMIUM: "prod_OneEB60sXmxvu1",
@@ -107,7 +108,7 @@ export var getStripeCustomerEmail = async (secretKey, customerId, stripeSubscrip
 };
 
 export var postStripeForm2 = async (secretKey, path, params) => {
-  const response = await fetch(`https://api.stripe.com/v1${path}`, {
+  const response = await fetchWithTimeout(`https://api.stripe.com/v1${path}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${secretKey}`,
@@ -119,7 +120,7 @@ export var postStripeForm2 = async (secretKey, path, params) => {
 };
 
 export var getStripe = async (secretKey, path) => {
-  const response = await fetch(`https://api.stripe.com/v1${path}`, {
+  const response = await fetchWithTimeout(`https://api.stripe.com/v1${path}`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${secretKey}`

@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getNow } from "./db"
 import { getPlanAmount, getPricingSettings } from "./pricing"
 import { getNumber, getRecord, getString } from "./record-fields"
@@ -107,7 +108,7 @@ export var getCardFingerprint = (stripeSubscription) => {
 
 var cancelStripeSubscriptionNow = async (secretKey, stripeSubscriptionId) => {
   // お試し中の即時解約。請求書は作らない（invoice_now / prorate は既定で false）
-  const response = await fetch(`https://api.stripe.com/v1/subscriptions/${stripeSubscriptionId}`, {
+  const response = await fetchWithTimeout(`https://api.stripe.com/v1/subscriptions/${stripeSubscriptionId}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${secretKey}` }
   })
@@ -227,7 +228,7 @@ export var sendTrialWillEndEmail = async (env, db, stripeSubscription) => {
   const amount = getPlanAmount(pricing, getString(trial, "pass_type") ?? TRIAL_PASS_TYPE, "month")
   // 決済のときの表示言語（契約の metadata）。分からなければ日本語と英語の両方で送る
   const message = buildTrialWillEndEmail({ trialEnd, amount, locale: getString(stripeSubscription.metadata ?? {}, "locale") })
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetchWithTimeout("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({

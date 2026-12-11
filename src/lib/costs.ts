@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 
 /**
  * 収支用の費用（日本時間の 1 日、または今日のここまで）
@@ -57,7 +58,7 @@ var R2_CLASS_A = new Set([
 var R2_FREE = new Set(["DeleteObject", "DeleteObjects", "DeleteBucket", "AbortMultipartUpload"]);
 
 var cloudflareGraphql = async (token, query, variables) => {
-  const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+  const response = await fetchWithTimeout("https://api.cloudflare.com/client/v4/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
@@ -69,7 +70,7 @@ var cloudflareGraphql = async (token, query, variables) => {
 
 /** Cloudflare の契約（Workers Paid・Stream・Pro など）を日割り。価格 0 の従量契約は数えない */
 export var cloudflareFixedUsd = async (token, days) => {
-  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/subscriptions`, {
+  const response = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/subscriptions`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const body = await response.json();
@@ -93,7 +94,7 @@ export var cloudflareFixedUsd = async (token, days) => {
  */
 var billableWorkerRequests = async (token, variables, invocations) => {
   const hosts = [...new Set(Object.values(BINDING_WORKER_HOSTS).flat())];
-  const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+  const response = await fetchWithTimeout("https://api.cloudflare.com/client/v4/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -152,7 +153,7 @@ var streamMinutesViewed = async (token, range) => {
     since: new Date(range.start * 1000).toISOString(),
     until: new Date(range.end * 1000 - 1000).toISOString(),
   });
-  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/billing/usage?${params}`, {
+  const response = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/billing/usage?${params}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const body = await response.json();
@@ -267,7 +268,7 @@ export var collectRunpodCost = async (apiKey, range) => {
   });
   // REST v1（rest.runpod.io）は 2026-11-15 で終了。v2 は配列を { records: [...] } で包み、金額は totalAmount
   const get = async (path) => {
-    const response = await fetch(`https://api.runpod.io/v2/billing/${path}?${params}`, {
+    const response = await fetchWithTimeout(`https://api.runpod.io/v2/billing/${path}?${params}`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
     if (!response.ok) throw new Error(`runpod ${path} ${response.status}`);
@@ -309,7 +310,7 @@ var googleAccessToken = async (serviceAccountJson) => {
   const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
   const cryptoKey = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", cryptoKey, new TextEncoder().encode(unsigned));
-  const response = await fetch(key.token_uri, {
+  const response = await fetchWithTimeout(key.token_uri, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -323,7 +324,7 @@ var googleAccessToken = async (serviceAccountJson) => {
 };
 
 var bigquery = async (token, sql) => {
-  const response = await fetch(`https://bigquery.googleapis.com/bigquery/v2/projects/${GCP_PROJECT}/queries`, {
+  const response = await fetchWithTimeout(`https://bigquery.googleapis.com/bigquery/v2/projects/${GCP_PROJECT}/queries`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query: sql, useLegacySql: false, timeoutMs: 30000 }),
@@ -374,7 +375,7 @@ export var collectOpenaiCost = async (adminKey, day, keyIds = OPENAI_AIPICTORS_K
   // Costs API は 1 分 10 回まで。まとめて集め直すときに当たるので少し待って取り直す
   let response;
   for (let attempt = 0; attempt < 4; attempt++) {
-    response = await fetch(`https://api.openai.com/v1/organization/costs?${params}`, {
+    response = await fetchWithTimeout(`https://api.openai.com/v1/organization/costs?${params}`, {
       headers: { Authorization: `Bearer ${adminKey}` },
     });
     if (response.status !== 429 || attempt === 3) break;
@@ -406,7 +407,7 @@ var toTokyoText = (seconds) =>
 /** xAI（Grok）: チームの利用額。範囲は日本時間で渡す（endTime は含まない） */
 export var collectXaiCost = async (managementKey, teamId, range) => {
   if (!managementKey || !teamId) return null;
-  const response = await fetch(`https://management-api.x.ai/v1/billing/teams/${teamId}/usage`, {
+  const response = await fetchWithTimeout(`https://management-api.x.ai/v1/billing/teams/${teamId}/usage`, {
     method: "POST",
     headers: { Authorization: `Bearer ${managementKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -433,7 +434,7 @@ export var collectXaiCost = async (managementKey, teamId, range) => {
 
 /** 1 ドルの円（無料の為替 API。取れなければ前の値か 155） */
 export var fetchUsdJpy = async () => {
-  const response = await fetch("https://open.er-api.com/v6/latest/USD");
+  const response = await fetchWithTimeout("https://open.er-api.com/v6/latest/USD");
   const body = await response.json();
   const rate = toNumber(body?.rates?.JPY);
   if (!(rate > 50 && rate < 500)) throw new Error("fx: bad rate");

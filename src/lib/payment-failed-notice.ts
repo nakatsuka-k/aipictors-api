@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getNow } from "./db"
 import { escapeHtml, formatJstDate } from "./subscription-cancellation-email"
 import { getStripe, getStripeCustomerEmail } from "./subscription-stripe"
@@ -89,7 +90,7 @@ export var sendPaymentFailedNotices = async (env, db) => {
       nextAttempt: Number(invoice.next_payment_attempt) || null,
       locale: subscription.metadata?.locale ?? null
     });
-    const response = await fetch("https://api.resend.com/emails", {
+    const response = await fetchWithTimeout("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({ from, to: [email], subject: message.subject, html: message.html })

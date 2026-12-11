@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Stripe Connect（Express）の API。テストでは fetch を差し替える
+import { fetchWithTimeout } from "../fetch-timeout"
 
 export class StripeApiError extends Error {
   constructor(message, { status, code, type, declineCode } = {}) {
@@ -28,7 +29,7 @@ export const toStripeEmail = (email) => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? value : undefined
 }
 
-export const createStripeClient = ({ secretKey, fetchImpl = fetch }) => {
+export const createStripeClient = ({ secretKey, fetchImpl = fetchWithTimeout }) => {
   if (!secretKey) throw new Error("Stripe Connect の鍵が設定されていません")
   const call = async (method, path, params, { idempotencyKey } = {}) => {
     const headers = { Authorization: `Bearer ${secretKey}` }

@@ -1,4 +1,5 @@
 // @ts-nocheck -- このリポジトリの lib と同じく DB まわりは型なし
+import { fetchWithTimeout } from "./fetch-timeout"
 import { grantCoins } from "./coins"
 import { getNow } from "./db"
 
@@ -109,7 +110,7 @@ export class DiscordApiError extends Error {
 }
 
 export const discordFetch = async (props) => {
-  const fetcher = props.fetch ?? fetch
+  const fetcher = props.fetch ?? fetchWithTimeout
   const headers = { "user-agent": "DiscordBot (https://www.aipictors.com, 1.0)" }
   if (props.auth) headers.authorization = props.auth
   if (props.reason) headers["x-audit-log-reason"] = encodeURIComponent(props.reason)
@@ -166,7 +167,7 @@ export const postStaffNotice = async (env, content) => {
 }
 
 const postOAuthToken = async (env, params) => {
-  const fetcher = env.__fetch ?? fetch
+  const fetcher = env.__fetch ?? fetchWithTimeout
   const response = await fetcher(`${DISCORD_API}/oauth2/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -190,7 +191,7 @@ const ACHIEVEMENT_QUERY = `query DiscordLinkAchievements($userId: ID!) {
 }`
 
 export const loadAchievementState = async (env, userId) => {
-  const fetcher = env.__fetch ?? fetch
+  const fetcher = env.__fetch ?? fetchWithTimeout
   const response = await fetcher(env.AIPICTORS_GRAPHQL_ENDPOINT ?? "https://api.aipictors.com/", {
     method: "POST",
     headers: { "content-type": "application/json", platform: "web", "user-agent": "aipictors-api discord-link" },
@@ -223,7 +224,7 @@ export const loadAchievementState = async (env, userId) => {
 /* ------------------------------------------------------------------ */
 
 const fetchRoleIcon = async (env, path) => {
-  const fetcher = env.__fetch ?? fetch
+  const fetcher = env.__fetch ?? fetchWithTimeout
   const origin = env.ASSETS_ORIGIN ?? "https://assets.aipictors.com"
   const response = await fetcher(`${origin}/${path}`, { headers: { "user-agent": "aipictors-api discord-link" } })
   if (!response.ok) return null
@@ -649,7 +650,7 @@ const grantLinkBonus = async (db, userId, discordUserId) => {
 }
 
 const revokeToken = async (env, token) => {
-  const fetcher = env.__fetch ?? fetch
+  const fetcher = env.__fetch ?? fetchWithTimeout
   await fetcher(`${DISCORD_API}/oauth2/token/revoke`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },

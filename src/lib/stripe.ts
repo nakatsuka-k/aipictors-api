@@ -1,4 +1,5 @@
 // @ts-nocheck -- 本番バンドル (aipictors-api 2026-06-20) から復元。型は順次付け直す
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getPlanAmount, getPricingSettings } from "./pricing"
 import { buildTrialSubmitMessage } from "./subscription-trial"
 export var encoder = new TextEncoder();
@@ -73,7 +74,7 @@ export var buildCheckoutSubmitMessage = (props) => {
     : "プランのページからいつでも解約できます。解約しても、お支払い済みの期間の終わりまで使えます。";
 };
 export var postStripeForm = async (secretKey, params) => {
-  const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+  const response = await fetchWithTimeout("https://api.stripe.com/v1/checkout/sessions", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${secretKey}`,
@@ -86,7 +87,7 @@ export var postStripeForm = async (secretKey, params) => {
 export var fetchStripeCheckoutSession = async (props) => {
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const response = await fetch(
+    const response = await fetchWithTimeout(
       `https://api.stripe.com/v1/checkout/sessions/${props.sessionId}`,
       {
         method: "GET",

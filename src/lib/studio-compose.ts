@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { consumeCoins, grantCoins } from "./coins"
 import { resolveCoinPlanType } from "./daily-coins"
 import { getNow } from "./db"
@@ -270,7 +271,7 @@ export var isUsableBlueprint = (raw, catalog) => {
  * @returns { blueprint, inputTokens, outputTokens, model }
  */
 export var generateStudioComposeBlueprint = async (props) => {
-  var { apiKey, catalog, text: sceneText, aspect, fetchImpl = fetch } = props
+  var { apiKey, catalog, text: sceneText, aspect, fetchImpl = (input, init) => fetchWithTimeout(input, init, 45_000) } = props
   if (!apiKey) throw new Error("GEMINI_API_KEY is not configured")
   var response = await fetchImpl(
     `https://generativelanguage.googleapis.com/v1beta/models/${STUDIO_COMPOSE_MODEL}:generateContent?key=${apiKey}`,

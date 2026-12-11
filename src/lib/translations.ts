@@ -2,6 +2,7 @@
 // 利用者が書いた文の自動翻訳（英語の画面で日本語のコメント・プロフィール文・リクエストの文などを英語で出す）。
 // 翻訳は Google Apps Script（サイトの手動翻訳と同じもの。1 日の回数に上限がある）。
 // 訳した結果は D1 の text_translations に置き、同じ文は 2 回目から Apps Script を呼ばない
+import { fetchWithTimeout } from "./fetch-timeout"
 
 export const GOOGLE_APPS_SCRIPT_TRANSLATE_ENDPOINT =
   "https://script.google.com/macros/s/AKfycbw1D0NqYxBiJvN00CZLCnoDIpWtK_cib_JDY7sva_Mlwr-XVjabRSWDooBBvVlgZUPU/exec"
@@ -66,7 +67,7 @@ const translateWithAppsScript = async (fetcher, texts, target) => {
  * 文をまとめて訳す。返すのは texts と同じ順の訳（訳せなかったものは null）。
  * 保存済みの訳はそのまま返し、まだのものだけ Apps Script で訳して保存する
  */
-export const translateTexts = async ({ db, texts, target, now, fetcher = fetch }) => {
+export const translateTexts = async ({ db, texts, target, now, fetcher = (input, init) => fetchWithTimeout(input, init, 30_000) }) => {
   const items = await Promise.all(
     texts.map(async (raw) => {
       const text = typeof raw === "string" ? raw.trim() : ""

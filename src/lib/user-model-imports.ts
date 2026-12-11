@@ -7,6 +7,7 @@
 //   1 パート = 1 ステップなので、途中で失敗してもそのパートから再開できる。最初のパートで safetensors のヘッダーを検証する
 // - sha256 は Civitai の申告値（hashes.SHA256）。全体のハッシュは計算しない（GPU 側がダウンロード後に検証し、不一致なら無効化する）
 // - ライセンスや未対応の系統（Flux など）では取り込みを止めない。出典・ライセンス・元の系統名を保存し、画面で注意書きを出す
+import { fetchWithTimeout } from "./fetch-timeout"
 import {
   USER_MODEL_PART_SIZE,
   UserModelError,
@@ -153,7 +154,7 @@ const apiHeaders = (deps: ImportSourceDeps) => {
 const fetchCivitaiJson = async <T>(deps: ImportSourceDeps, path: string): Promise<T> => {
   let res: Response
   try {
-    res = await deps.fetch(`${CIVITAI_API}${path}`, { headers: apiHeaders(deps) })
+    res = await deps.fetch(`${CIVITAI_API}${path}`, { headers: apiHeaders(deps), signal: AbortSignal.timeout(15_000) })
   } catch {
     throw new UserModelError(502, "SOURCE_ERROR", "Civitai に接続できませんでした。時間をおいてもう一度お試しください")
   }

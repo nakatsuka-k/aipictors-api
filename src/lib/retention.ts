@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { toHex } from "./auth"
 import { getNow } from "./db"
 import { escapeHtml, formatJstDate } from "./subscription-cancellation-email"
@@ -203,7 +204,7 @@ export var sendCancelReminders = async (env, db, getStripeCustomerEmail) => {
     });
     const endText = message.endText;
     const html = message.html;
-    const response = await fetch("https://api.resend.com/emails", {
+    const response = await fetchWithTimeout("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -306,7 +307,7 @@ export var sendLoyaltyLaunchNotices = async (env, db, getStripeCustomerEmail, pr
       locale: stripeSubscription.metadata?.locale ?? null,
       optout
     });
-    const response = await fetch("https://api.resend.com/emails", {
+    const response = await fetchWithTimeout("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -394,7 +395,7 @@ export var sendLoyaltyMilestoneEmail = async (env, db, getStripeCustomerEmail, p
   const secret = env.INTERNAL_API_TOKEN ?? env.AIPICTORS_API_INTERNAL_TOKEN;
   const optout = secret ? await unsubscribeUrl(secret, String(props.userId)) : null;
   const message = buildLoyaltyMilestoneEmail({ reached: props.reached, days: props.days, locale: stripeSubscription?.metadata?.locale ?? null, optout });
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetchWithTimeout("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({

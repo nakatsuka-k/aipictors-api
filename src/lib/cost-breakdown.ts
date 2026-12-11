@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { cloudflareFixedUsd, fetchUsdJpy } from "./costs"
 
 /**
@@ -37,7 +38,7 @@ var toNumber = (value) => {
 var round = (value, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
 
 var runpodGraphql = async (apiKey) => {
-  const response = await fetch("https://api.runpod.io/graphql", {
+  const response = await fetchWithTimeout("https://api.runpod.io/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -105,7 +106,7 @@ var runpodHourly = async (apiKey, startSeconds, endSeconds) => {
     startTime: new Date(startSeconds * 1000).toISOString().replace(/\.\d+Z$/, "Z"),
     endTime: new Date(endSeconds * 1000).toISOString().replace(/\.\d+Z$/, "Z"),
   });
-  const response = await fetch(`https://api.runpod.io/v2/billing/pods?${params}`, {
+  const response = await fetchWithTimeout(`https://api.runpod.io/v2/billing/pods?${params}`, {
     headers: { Authorization: `Bearer ${apiKey}` },
   });
   if (!response.ok) throw new Error(`runpod billing ${response.status}`);

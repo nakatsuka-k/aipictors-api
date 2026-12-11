@@ -4,6 +4,7 @@
 // フロントの Worker が Workers Analytics Engine のデータセット aipictors_events に 1 イベント 1 行で書く（生は 90 日で消える）。
 // 毎日 00:30 JST に前日分を SQL API で読み、日別・イベント別・ページ別・ファネル別のまとめを D1（migrations/gen/0030）に、
 // 生のイベントを R2（バケット aipictors-analytics の events/YYYY/MM/DD.ndjson.gz）に保存する（どちらも期限なし）
+import { fetchWithTimeout } from "./fetch-timeout"
 import { jstDayBefore, toJstDayRange } from "./analytics"
 
 var ACCOUNT_ID = "7f2a200bf2994f36f45e733751a30be6";
@@ -140,7 +141,7 @@ var sessionSource = (views) => {
 
 /** Analytics Engine の SQL API（読み取りの権限があるトークン） */
 export var queryEvents = async (token, sql) => {
-  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/analytics_engine/sql`, {
+  const response = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/analytics_engine/sql`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: sql,

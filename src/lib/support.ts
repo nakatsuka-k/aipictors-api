@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getNow } from "./db"
 import { oncePerDb } from "./once-per-db"
 import { SUPPORT_KNOWLEDGE } from "./support-knowledge"
@@ -234,7 +235,7 @@ ${props.extraContext}` : ""}`;
   let lastError = null;
   for (const model of [...new Set(models)]) {
     try {
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
           method: "POST",
@@ -296,7 +297,7 @@ export var sendStaffReplyEmail = async (env, props) => {
   const from = env.RESEND_FROM_EMAIL ?? "Aipictors <noreply@aipictors.com>";
   const escape = (s) =>
     String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetchWithTimeout("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({

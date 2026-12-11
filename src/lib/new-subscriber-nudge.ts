@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getNow } from "./db"
 import { escapeHtml } from "./subscription-cancellation-email"
 import { unsubscribeUrl } from "./retention"
@@ -105,7 +106,7 @@ export var sendNewSubscriberNudges = async (env, db) => {
       locale: stripeSubscription?.metadata?.locale ?? null,
       optout
     });
-    const response = await fetch("https://api.resend.com/emails", {
+    const response = await fetchWithTimeout("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({

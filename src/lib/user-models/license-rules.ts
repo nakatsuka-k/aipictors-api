@@ -2,6 +2,7 @@
 // Civitai の許可の設定（allowCommercialUse など）と説明欄が違うことがあるので、説明欄の原文も利用条件の欄に出す。
 // 取り込みのときは説明欄を 1000 文字で切るため、ルールが後ろにあると見えなくなっていた（例: Nova Anime XL の Rules）。
 // 運営の法的な判断ではなく、作者の書いたことをそのまま見せるためのもの。
+import { fetchWithTimeout } from "../fetch-timeout"
 
 const MAX_RULES = 12
 const MAX_LINE = 240
@@ -80,7 +81,7 @@ const TRANSLATE_MODELS = ["gemini-3.1-flash-lite"]
 export const translateLicenseRules = async (
   apiKey: string | null | undefined,
   lines: string[],
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (input, init) => fetchWithTimeout(input, init, 45_000),
 ): Promise<string[] | null> => {
   if (!apiKey || lines.length === 0) return null
   // すでに日本語の行はそのまま

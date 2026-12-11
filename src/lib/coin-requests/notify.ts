@@ -1,6 +1,7 @@
 // @ts-nocheck
 // 有料リクエストのお知らせ: サイト内通知（activity D1 の notifications、notifyType 6・commentId = 依頼 ID）と、
 // アプリ・ブラウザのプッシュ（FCM HTTP v1。FIREBASE_* が設定されているときだけ）。失敗しても依頼の操作は止めない
+import { fetchWithTimeout } from "../fetch-timeout"
 import { getNow } from "../db"
 
 export const REQUEST_NOTIFY_TYPE = 6
@@ -173,7 +174,7 @@ export const getAccessToken = async (env) => {
     }),
   )
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(`${header}.${claims}`))
-  const response = await fetch("https://oauth2.googleapis.com/token", {
+  const response = await fetchWithTimeout("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${header}.${claims}.${b64url(signature)}` }),
@@ -194,7 +195,7 @@ export const sendPush = async ({ env, core, userId, title, body, url }) => {
     const accessToken = await getAccessToken(env)
     let sent = 0
     for (const token of tokens) {
-      const response = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, {
+      const response = await fetchWithTimeout(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, {
         method: "POST",
         headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
         body: JSON.stringify({

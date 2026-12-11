@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getNow } from "./db"
 import { getPlanAmount, getPricingSettings } from "./pricing"
 import { getNumber, getString } from "./record-fields"
@@ -188,7 +189,7 @@ export var isPaypayAvailable = async (secretKey, now = Date.now()) => {
   if (!secretKey) return false
   if (now - paypayAvailability.checkedAt < 10 * 60 * 1000) return paypayAvailability.value
   try {
-    const response = await fetch("https://api.stripe.com/v1/account", {
+    const response = await fetchWithTimeout("https://api.stripe.com/v1/account", {
       headers: { Authorization: `Bearer ${secretKey}` }
     })
     const account = await response.json()

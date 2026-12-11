@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getNow } from "./db"
 import { getNumber, getString } from "./record-fields"
 import { getStripe, getSubscriptionInterval, postStripeForm2 } from "./subscription-stripe"
@@ -101,7 +102,7 @@ export var cancelPausedSubscriptionsOnNewSubscription = async (secretKey, db, us
   )
   for (const row of rows ?? []) {
     try {
-      const response = await fetch(`https://api.stripe.com/v1/subscriptions/${row.stripe_subscription_id}`, {
+      const response = await fetchWithTimeout(`https://api.stripe.com/v1/subscriptions/${row.stripe_subscription_id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${secretKey}` }
       })

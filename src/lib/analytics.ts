@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getGenlogDb } from "./db"
 import { collectCosts } from "./costs"
 import { collectUsersDay, collectUsersMonth } from "./analytics-users"
@@ -106,7 +107,7 @@ var collectStripe = async (secretKey, range) => {
       limit: "100",
     });
     if (startingAfter) params.set("starting_after", startingAfter);
-    const response = await fetch(`https://api.stripe.com/v1/balance_transactions?${params}`, {
+    const response = await fetchWithTimeout(`https://api.stripe.com/v1/balance_transactions?${params}`, {
       headers: { Authorization: `Bearer ${secretKey}` },
     });
     if (!response.ok) throw new Error(`stripe balance_transactions ${response.status}`);
@@ -130,7 +131,7 @@ var collectStripe = async (secretKey, range) => {
 };
 
 var cloudflareQuery = async (token, query, variables) => {
-  const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+  const response = await fetchWithTimeout("https://api.cloudflare.com/client/v4/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),

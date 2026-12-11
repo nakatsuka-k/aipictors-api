@@ -2,6 +2,7 @@
 // アプリ（user_profiles.fcm_token）へのプッシュ通知: 生成の完了・ランキング入り・週のまとめ。
 // しつこくならないように、種類ごとに送る間隔を決めて push_sends に残し、設定（push_preferences）でオフにできる。
 // ブラウザ（web_fcm_token）には送らない（いいね・コメントなどのブラウザ向けは aipictors-system の lib/web-push.ts）
+import { fetchWithTimeout } from "./fetch-timeout"
 import { getAccessToken } from "./coin-requests/notify"
 
 const JST = 9 * 3600
@@ -89,7 +90,7 @@ export const buildAppPushMessage = ({ token, title, body, type, url, tag }) => (
 
 export const sendAppPushToToken = async (env, message) => {
   const accessToken = await getAccessToken(env)
-  const response = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, {
+  const response = await fetchWithTimeout(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, {
     method: "POST",
     headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
     body: JSON.stringify(message),

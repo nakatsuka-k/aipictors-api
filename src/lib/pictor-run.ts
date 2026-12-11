@@ -1,5 +1,6 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
 // ミニゲーム「ぴくたーちゃんラン」のチャットとスコアランキング（表は migrations/gen/0010_pictor_run.sql）
+import { fetchWithTimeout } from "./fetch-timeout"
 
 export var PICTOR_RUN_BODY_MAX_LENGTH = 200
 export var PICTOR_RUN_MESSAGE_LIMIT = 60
@@ -194,7 +195,7 @@ export var syncPictorRunDiscord = async (db, env, now) => {
   if ((claimed?.rowCount ?? 0) === 0) return
   const state = await db.queryOne("SELECT value FROM pictor_run_state WHERE key = 'discord_last_id'", [])
   const lastId = state?.value || ""
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${DISCORD_API}/channels/${config.channelId}/messages?limit=${lastId ? 50 : 1}${lastId ? `&after=${lastId}` : ""}`,
     { headers: { authorization: `Bot ${config.token}`, "user-agent": "DiscordBot (https://www.aipictors.com, 1.0)" } }
   )
@@ -267,7 +268,7 @@ export var sendPictorRunMessageToDiscord = async (db, env, row) => {
   if (content.length === 0) return
   // Webhook の名前に「discord」「clyde」は使えない
   const username = String(row.user_name).replace(/discord/gi, "d1scord").replace(/clyde/gi, "c1yde").slice(0, 80) || "Aipictors"
-  const response = await fetch(`${config.webhookUrl}?wait=true`, {
+  const response = await fetchWithTimeout(`${config.webhookUrl}?wait=true`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -294,7 +295,7 @@ export var deletePictorRunMessageFromDiscord = async (db, env, messageId) => {
     [Number(messageId) || 0]
   )
   if (!row?.discord_id) return
-  await fetch(`${config.webhookUrl}/messages/${row.discord_id}`, { method: "DELETE" })
+  await fetchWithTimeout(`${config.webhookUrl}/messages/${row.discord_id}`, { method: "DELETE" })
 }
 
 /** 本人かモデレーターだけ消せる */

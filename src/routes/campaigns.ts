@@ -1,4 +1,5 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
+import { fetchWithTimeout } from "../lib/fetch-timeout"
 import { Hono as Hono2 } from "hono"
 import { getInternalApiToken, requireInternalAuth, toHex } from "../lib/auth"
 import { getDb, getNow } from "../lib/db"
@@ -125,7 +126,7 @@ campaignRoutes.post("/send-email", async (c) => {
         }
       });
     }
-    const response = await fetch("https://api.resend.com/emails/batch", {
+    const response = await fetchWithTimeout("https://api.resend.com/emails/batch", {
       method: "POST",
       headers: { Authorization: `Bearer ${c.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload)

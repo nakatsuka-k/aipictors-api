@@ -1,4 +1,5 @@
 // @ts-nocheck -- 本番バンドル (aipictors-api 2026-06-20) から復元。型は順次付け直す
+import { fetchWithTimeout } from "./fetch-timeout"
 export var formatJstDate = (unixSeconds) => {
   if (!unixSeconds) {
     return null;
@@ -29,7 +30,7 @@ export var sendSubscriptionCancellationEmail = async (props) => {
     "<p>\u4ECA\u5F8C\u3068\u3082 Aipictors \u3092\u3088\u308D\u3057\u304F\u304A\u9858\u3044\u3044\u305F\u3057\u307E\u3059\u3002</p>",
     "</div>"
   ].join("");
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetchWithTimeout("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${props.apiKey}`,

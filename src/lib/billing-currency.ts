@@ -3,6 +3,7 @@
 // （krw・czk など）で請求される。現地通貨の額は請求のたびに Stripe がそのときのレート（2〜4% 上乗せ）で決めるので、
 // 前もって正確な額は分からない。直近の支払い（payment_intent の presentment_details）の額 ÷ 円の額を、目安のレートとして返す。
 // プラン変更の画面（Stripe の決済画面を通らずに確定する）で、円の契約は円、現地通貨の契約はその通貨で金額を見せるのに使う。
+import { fetchWithTimeout } from "./fetch-timeout"
 
 const STRIPE_API_VERSION = "2025-09-30.clover";
 
@@ -29,7 +30,7 @@ const CACHE_MS = 10 * 60 * 1000;
 const cache = new Map<string, { value: BillingCurrency | null; expiresAt: number }>();
 
 const stripeGet = async <T>(secretKey: string, path: string): Promise<T> => {
-  const response = await fetch(`https://api.stripe.com/v1${path}`, {
+  const response = await fetchWithTimeout(`https://api.stripe.com/v1${path}`, {
     headers: { Authorization: `Bearer ${secretKey}`, "Stripe-Version": STRIPE_API_VERSION }
   });
   return (await response.json()) as T;

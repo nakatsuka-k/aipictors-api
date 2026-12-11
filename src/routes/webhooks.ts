@@ -1,4 +1,5 @@
 // @ts-nocheck -- 本番バンドル (aipictors-api 2026-06-20) から復元。型は順次付け直す
+import { fetchWithTimeout } from "../lib/fetch-timeout"
 import { Hono as Hono2 } from "hono"
 import { getDb, getNow } from "../lib/db"
 import { json } from "../lib/json"
@@ -78,7 +79,7 @@ export var getMetadataFromInvoice = (invoice) => {
   return invoice.metadata ?? {};
 };
 export var fetchStripeSubscription = async (secretKey, subscriptionId) => {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `https://api.stripe.com/v1/subscriptions/${subscriptionId}?expand[]=items.data.price`,
     {
       method: "GET",

@@ -1,5 +1,6 @@
 // @ts-nocheck
 // 振込のお知らせ（Resend）。本人には送金したとき・送金できなかったとき、運営には失敗と承認待ちを送る。同じ知らせは 1 回だけ
+import { fetchWithTimeout } from "../fetch-timeout"
 import { getNow } from "../db"
 import { getCreatorPayoutConfig } from "./config"
 
@@ -10,7 +11,7 @@ const sendOnce = async ({ env, db, campaign, userId, to, subject, html }) => {
   const already = await db.queryOne("SELECT 1 AS ok FROM email_campaign_sends WHERE campaign = $1 LIMIT 1", [campaign])
   if (already) return false
   const from = `Aipictors <${env.RESEND_FROM_EMAIL ?? "noreply@info.aipictors.com"}>`
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetchWithTimeout("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({ from, to: [to], subject, html }),
