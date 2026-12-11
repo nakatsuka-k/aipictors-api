@@ -196,14 +196,15 @@ export const QUEUE_KEEP_DAYS = 45;
 /** 1 回（5 分ごと）に消す行の数。genlog は生成のワーカーも使うので、1 回の削除を小さく保つ */
 const QUEUE_PURGE_BATCH = 500;
 
-const ACTIVE_QUEUE_STATUSES = new Set(["wait", "generating"]);
-
-/** 古い順に見て、消してよい依頼の id（期限内の行に着いたら止める。待ち・生成中のまま残った行は消さない） */
+/**
+ * 古い順に見て、消してよい依頼の id（期限内の行に着いたら止める）。
+ * 待ち・生成中のまま期限（45 日）を過ぎた行は、ワーカーが落ちて取り残された死んだ行なので終わった依頼と同じに消す。
+ * 残すと、先頭の読み取り（500 行）が取り残された行で埋まり、その先の行がいつまでも消えなくなる
+ */
 export const pickPurgeableQueueIds = (rows, cutoff) => {
   const ids = [];
   for (const row of rows) {
     if (!row.request_time || String(row.request_time) >= cutoff) break;
-    if (ACTIVE_QUEUE_STATUSES.has(row.status)) continue;
     ids.push(row.id);
   }
   return ids;

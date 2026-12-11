@@ -7,7 +7,7 @@ const { pickPurgeableQueueIds, purgeOldGenerationQueues, QUEUE_KEEP_DAYS } = awa
 
 const cutoff = "2026-10-01 00:00:00"
 
-// 期限より前の終わった依頼だけ。待ち・生成中は残す。期限内の行に着いたら止める
+// 期限より前の依頼（待ち・生成中のまま取り残された行も含む）。期限内の行に着いたら止める
 assert.deepEqual(
   pickPurgeableQueueIds(
     [
@@ -20,8 +20,10 @@ assert.deepEqual(
     ],
     cutoff,
   ),
-  [1, 3, 4],
+  [1, 2, 3, 4],
 )
+// 期限より前の待ち・生成中の行が 500 行並んでも、その先に進める（取り残された行で止まらない）
+assert.equal(pickPurgeableQueueIds(Array.from({ length: 500 }, (_, i) => ({ id: i + 1, request_time: "2026-06-01 00:00:00", status: i % 2 ? "wait" : "generating" })), cutoff).length, 500)
 assert.deepEqual(pickPurgeableQueueIds([], cutoff), [])
 assert.deepEqual(pickPurgeableQueueIds([{ id: 9, request_time: null, status: "generated" }], cutoff), [])
 
