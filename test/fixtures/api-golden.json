@@ -21,7 +21,7 @@
     "contentType": "application/json",
     "cacheControl": "no-store",
     "body": {
-      "error": "Unauthorized;hasExpected=true;providedFp=8810ad581e59;expectedFp=3bed2cb3a3ac"
+      "error": "Unauthorized"
     }
   },
   "coins summary empty": {

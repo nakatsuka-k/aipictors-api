@@ -1,6 +1,6 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
 import { Hono as Hono2 } from "hono"
-import { getBearer, getInternalApiToken } from "../lib/auth"
+import { getBearer, getInternalApiToken, tokensEqual } from "../lib/auth"
 import {
   collectAnalyticsDay,
   collectAnalyticsUsersDay,
@@ -28,13 +28,13 @@ export var analyticsRoutes = new Hono2();
 var isInternal = (c) => {
   const token = getBearer(c);
   const expected = getInternalApiToken(c);
-  return Boolean(expected) && token === expected;
+  return Boolean(expected) && tokensEqual(token, expected);
 };
 
 var canRead = (c) => {
   if (isInternal(c)) return true;
   const token = getBearer(c);
-  return Boolean(c.env.ANALYTICS_READ_TOKEN) && token === c.env.ANALYTICS_READ_TOKEN;
+  return Boolean(c.env.ANALYTICS_READ_TOKEN) && tokensEqual(token, c.env.ANALYTICS_READ_TOKEN);
 };
 
 analyticsRoutes.get("/daily", async (c) => {

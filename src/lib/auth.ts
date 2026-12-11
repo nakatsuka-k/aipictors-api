@@ -1,5 +1,8 @@
 // @ts-nocheck -- 本番バンドル (aipictors-api 2026-06-20) から復元。型は順次付け直す
 import { json } from "./json"
+import { constantTimeEqual } from "./stripe"
+// トークンの比較は時間が一致の長さに依らないようにする（文字列が無いときは不一致）
+export var tokensEqual = (provided, expected) => typeof provided === "string" && typeof expected === "string" && constantTimeEqual(provided, expected);
 export var toHex = (bytes) => {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 };
@@ -29,7 +32,7 @@ export var getAdminApiToken = (c) => {
 export var requireInternalAuth = async (c, next) => {
   const token = getBearer(c);
   const expected = getInternalApiToken(c);
-  if (!expected || token !== expected) {
+  if (!expected || !tokensEqual(token, expected)) {
     const providedFingerprint = await getTokenFingerprint(token);
     const expectedFingerprint = await getTokenFingerprint(expected);
     console.warn("internal auth rejected", {
@@ -38,20 +41,15 @@ export var requireInternalAuth = async (c, next) => {
       providedFingerprint,
       expectedFingerprint
     });
-    const debugError = [
-      "Unauthorized",
-      `hasExpected=${Boolean(expected)}`,
-      `providedFp=${providedFingerprint ?? "null"}`,
-      `expectedFp=${expectedFingerprint ?? "null"}`
-    ].join(";");
-    return json({ error: debugError }, 401);
+    // 指紋はサーバのログにだけ出す（応答に含めるとトークンの手がかりになる）
+    return json({ error: "Unauthorized" }, 401);
   }
   await next();
 };
 export var requireAdminAuth = async (c, next) => {
   const token = getBearer(c);
   const expected = getAdminApiToken(c);
-  if (!expected || token !== expected) {
+  if (!expected || !tokensEqual(token, expected)) {
     return json({ error: "Unauthorized" }, 401);
   }
   await next();

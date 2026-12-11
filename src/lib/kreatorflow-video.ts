@@ -9,6 +9,7 @@
 //   failed / canceled / blocked は error にしてコインを返す（KreatorFlow 側も失敗分は請求しない）。blocked（内容の審査で拒否）は
 //   video_generation_strikes に記録し、続く人は一定期間作れなくする（video-generation.ts）。
 // キーの値はログに出さない。
+import { tokensEqual } from "./auth"
 import { fromUtcText, refundVideoGenerationTask, toUtcText } from "./video-generation"
 import { VIDEO_RESOLUTION } from "./video-generation-config"
 
@@ -273,7 +274,7 @@ export const runKreatorflowVideoJobs = async (deps: { db; genlog; env; now: numb
 /** Webhook: nanoid と署名を確かめ、その依頼だけ確かめてから次を送る */
 export const handleKreatorflowWebhook = async (deps: { db; genlog; env; now: number }, nanoid: string, token: string) => {
   const expected = await webhookToken(deps.env, nanoid)
-  if (!expected || token !== expected) return { ok: false, status: 401 }
+  if (!expected || !tokensEqual(token, expected)) return { ok: false, status: 401 }
   const task = await deps.genlog.queryOne(`SELECT * FROM video_generation_tasks WHERE nanoid = $1 AND engine = 'kreatorflow'`, [nanoid])
   if (!task) return { ok: true, result: "not_found" }
   const result = task.status === "generating" ? await syncKreatorflowTask(deps, task) : "ignored"

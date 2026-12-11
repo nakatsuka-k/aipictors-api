@@ -1,7 +1,7 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
 import { fetchWithTimeout } from "../lib/fetch-timeout"
 import { Hono as Hono2 } from "hono"
-import { getInternalApiToken, requireInternalAuth, toHex } from "../lib/auth"
+import { getInternalApiToken, requireInternalAuth, tokensEqual, toHex } from "../lib/auth"
 import { getDb, getNow } from "../lib/db"
 import { json } from "../lib/json"
 import { grantThanksCoins } from "../lib/loyalty"
@@ -159,7 +159,7 @@ var unsubscribePage = (message) =>
 var handleUnsubscribe = async (c) => {
   const userId = c.req.query("u") ?? "";
   const s = c.req.query("s") ?? "";
-  if (!userId || s !== (await sign(getInternalApiToken(c), userId))) {
+  if (!userId || !tokensEqual(s, await sign(getInternalApiToken(c), userId))) {
     return unsubscribePage("リンクが正しくありません。お手数ですが、お問い合わせからご連絡ください。");
   }
   const db = await getDb(c.env);

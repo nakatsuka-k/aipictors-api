@@ -1,6 +1,6 @@
 // @ts-nocheck -- 周りのファイルに合わせて型は付けていない
 import { Hono as Hono2 } from "hono"
-import { requireInternalAuth } from "../lib/auth"
+import { requireInternalAuth, tokensEqual } from "../lib/auth"
 import { getDb, getGenlogDb, getNow } from "../lib/db"
 import { postStaffNotice } from "../lib/discord"
 import { json } from "../lib/json"
@@ -26,7 +26,7 @@ export var supportRoutes = new Hono2();
 // スタッフ用（/admin/*）は、運営の対応エージェント用の SUPPORT_AGENT_TOKEN でも使える（お問い合わせの読み書きだけ）
 supportRoutes.use("*", async (c, next) => {
   const token = c.req.header("authorization")?.replace(/^Bearer /, "") ?? null;
-  if (c.req.path.includes("/support/admin/") && c.env.SUPPORT_AGENT_TOKEN && token === c.env.SUPPORT_AGENT_TOKEN) {
+  if (c.req.path.includes("/support/admin/") && c.env.SUPPORT_AGENT_TOKEN && tokensEqual(token, c.env.SUPPORT_AGENT_TOKEN)) {
     return next();
   }
   return requireInternalAuth(c, next);
