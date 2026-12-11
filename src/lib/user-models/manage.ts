@@ -1,4 +1,5 @@
 // 更新・削除・利用の記録・ファイルの配信
+import { unsupportedKindMessage } from "./base-models"
 import { UserModelError, isUserModelId } from "./common"
 import type { Db, UserModelDeps } from "./common"
 import { bad, parseAuthorship, parseEditable, requireUserId, sourceRequiredError } from "./input"
@@ -33,12 +34,8 @@ export const updateUserModel = async (db: Db, id: string, input: Record<string, 
   if (input.isPrivate === true && Number(row.is_private ?? 0) !== 1) throw alreadyPublic()
   if (input.isPrivate === false && Number(row.is_private ?? 0) === 1) await publishUserModel(db, id, userId, now)
   const e = parseEditable(input)
-  if (e.baseModel === "MOSS" && row.kind !== "CHECKPOINT") {
-    throw bad("UNSUPPORTED_BASE_MODEL", "MOSS Image はチェックポイントだけ選べます（LoRA にはまだ対応していません）")
-  }
-  if (e.baseModel === "ZIMAGE" && row.kind !== "LORA") {
-    throw bad("UNSUPPORTED_BASE_MODEL", "Z-Image は LoRA だけ選べます（チェックポイントにはまだ対応していません）")
-  }
+  const unsupportedKind = unsupportedKindMessage(e.baseModel, row.kind, "選べます")
+  if (unsupportedKind) throw bad("UNSUPPORTED_BASE_MODEL", unsupportedKind)
   // サムネイルは消せない。残っている画像があればその 1 枚目にする
   const nextSamples = e.sampleImageUrls ?? parseJsonArray(row.sample_image_urls)
   const nextThumbnailUrl =

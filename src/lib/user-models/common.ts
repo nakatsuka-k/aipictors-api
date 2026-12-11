@@ -33,9 +33,8 @@ type UserModelSourceLicenseInput = {
 
 export const USER_MODEL_KINDS = ["LORA", "CHECKPOINT"] as const
 
-// MOSS: MOSS Image（OpenMOSS の DiT）の派生のチェックポイント。拡散モデルだけのファイルで、テキストエンコーダー・VAE は公式の MOSS Image と共通
-// ZIMAGE: Z-Image（Tongyi の DiT）用の LoRA。生成サーバーが Z-Image Turbo の拡散モデルに掛ける。チェックポイントは未対応
-export const USER_MODEL_BASE_MODELS = ["SD1.5", "SDXL", "PONY", "ILLUSTRIOUS", "NOOBAI", "MOSS", "ZIMAGE", "OTHER"] as const
+// 値を足したら base-models.ts の BASE_MODEL_FAMILIES にも項目を足す（足りないと型エラー）。手順は docs/user-model-base-models.md
+export const USER_MODEL_BASE_MODELS = ["SD1.5", "SDXL", "PONY", "ILLUSTRIOUS", "NOOBAI", "MOSS", "ZIMAGE", "ANIMA", "OTHER"] as const
 
 export const USER_MODEL_RATINGS = ["G", "R15", "R18", "R18G"] as const
 

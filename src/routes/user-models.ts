@@ -36,6 +36,7 @@ import {
   type ImportSourceDeps,
   type StartImportWorkflow,
 } from "../lib/user-model-imports"
+import { reclassifyOtherUserModels } from "../lib/user-models/reclassify"
 import { checkPendingUserModelRatings } from "../lib/user-model-rating-check"
 import { taggerClassify } from "./lora-training"
 
@@ -122,6 +123,23 @@ export const createUserModelsRoutes = (
         {
           limit: Number(c.req.query("limit") ?? 10),
           offset: Number(c.req.query("offset") ?? 0),
+          dryRun: c.req.query("dryRun") === "1",
+          id: c.req.query("id") ?? null,
+        },
+      )
+    }),
+  )
+
+  // ベースモデルが「その他」のモデルを、系統の一覧（lib/user-models/base-models.ts）で分類し直す。
+  // 新しい系統を足したあとに運営が呼ぶ（?dryRun=1 で変更せず確認、?limit=、?id=）。出典の名前と safetensors のヘッダーで判定する
+  routes.post(
+    "/base-models/reclassify",
+    handle(async (c) => {
+      const { db, bucket, now } = await getDeps(c)
+      return reclassifyOtherUserModels(
+        { db, bucket, now },
+        {
+          limit: Number(c.req.query("limit") ?? 20),
           dryRun: c.req.query("dryRun") === "1",
           id: c.req.query("id") ?? null,
         },

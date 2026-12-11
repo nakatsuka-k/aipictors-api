@@ -37,6 +37,8 @@ import {
 } from "./user-models"
 import { resolveCoinPlanType, toPlanType } from "./daily-coins"
 import type { Db } from "./user-models/common"
+import { generationSupported, mapCivitaiBaseModel, unsupportedKindMessage, type UserModelBaseModel } from "./user-models/base-models"
+import { adoptDetectedBaseModel } from "./user-models/reclassify"
 import { extractLicenseRules, translateLicenseRules } from "./user-models/license-rules"
 import { civitaiRatingFloor, isStricterRating, stricterRating, textRatingFloor } from "./user-models/rating-guard"
 
@@ -191,18 +193,8 @@ export const mapCivitaiType = (type: string | undefined): UserModelKind => {
   )
 }
 
-// Civitai の baseModel → Aipictors の baseModel。対応していない系統（Anima, Flux, SD3 …）は OTHER（元の名前は source_base_model に残す）
-export const mapCivitaiBaseModel = (raw: string | undefined | null) => {
-  const value = (raw ?? "").trim()
-  if (/^SD 1\.5/i.test(value)) return "SD1.5" as const
-  if (/^SDXL (1\.0|Turbo|Lightning|Hyper)/i.test(value)) return "SDXL" as const
-  if (/^Pony$/i.test(value)) return "PONY" as const
-  if (/^Illustrious$/i.test(value)) return "ILLUSTRIOUS" as const
-  if (/^NoobAI$/i.test(value)) return "NOOBAI" as const
-  if (/^MOSS( Image)?$/i.test(value)) return "MOSS" as const
-  if (/^Z[\s_-]?Image/i.test(value)) return "ZIMAGE" as const
-  return "OTHER" as const
-}
+// Civitai の baseModel → Aipictors の baseModel は base-models.ts の一覧で決める（当たらない系統は OTHER、元の名前は source_base_model に残す）
+export { mapCivitaiBaseModel }
 
 // allowCommercialUse は新しい API では配列、古い API では "None" | "Image" | "Rent" | "Sell"（上位が下位を含む）
 export const normalizeCivitaiLicense = (model: CivitaiModel): UserModelSourceLicense => {
@@ -416,9 +408,8 @@ export const buildImportPlan = (model: CivitaiModel, version: CivitaiVersion) =>
     creatorUrl: creator ? `https://civitai.com/user/${encodeURIComponent(creator)}` : null,
     baseModel,
     sourceBaseModel,
-    // MOSS Image はチェックポイントだけ、Z-Image は LoRA だけ（それ以外は生成で使えない）
-    baseModelSupported:
-      baseModel !== "OTHER" && !(baseModel === "MOSS" && kind === "LORA") && !(baseModel === "ZIMAGE" && kind !== "LORA"),
+    // 今の生成サーバーで生成できる系統と種類の組み合わせか（Anima・その他は取り込めるが生成には使えない）
+    baseModelSupported: generationSupported(baseModel, kind),
     triggerWords,
     tags,
     // 画面の初期値。nsfw のモデルは R-18 を勧める（一般向けのチェックポイントにも付くので、登録者は下げられる）
@@ -517,12 +508,8 @@ export const startUserModelImport = async (
   if (!thumbnailUrl) {
     throw bad("THUMBNAIL_REQUIRED", "このモデルには全年齢の作例がありません。サムネイルにする画像を選んでください")
   }
-  if (plan.baseModel === "MOSS" && plan.kind !== "CHECKPOINT") {
-    throw bad("UNSUPPORTED_BASE_MODEL", "MOSS Image はチェックポイントだけ取り込めます（LoRA にはまだ対応していません）")
-  }
-  if (plan.baseModel === "ZIMAGE" && plan.kind !== "LORA") {
-    throw bad("UNSUPPORTED_BASE_MODEL", "Z-Image は LoRA だけ取り込めます（チェックポイントにはまだ対応していません）")
-  }
+  const unsupportedKind = unsupportedKindMessage(plan.baseModel, plan.kind, "取り込めます")
+  if (unsupportedKind) throw bad("UNSUPPORTED_BASE_MODEL", unsupportedKind)
   const [settings, { planType, limitBytes }] = await Promise.all([
     getUserModelSettings(deps.db),
     getUserModelLimit(deps.db, userId, input.planType, deps.now),
@@ -749,6 +736,7 @@ export const importStepPart = async (deps: UserModelImportDeps, input: ImportPar
   }
   let stream: ReadableStream<Uint8Array> = res.body
   let validationError: UserModelError | null = null
+  let detected: UserModelBaseModel | null = null
   const warnings: string[] = []
   if (input.partNumber === 1) {
     stream = stream.pipeThrough(
@@ -758,7 +746,12 @@ export const importStepPart = async (deps: UserModelImportDeps, input: ImportPar
         (e) => {
           validationError = e
         },
-        { strictKind: input.strictKind, baseModel: row.base_model, onWarning: (m) => warnings.push(m) },
+        {
+          strictKind: input.strictKind,
+          baseModel: row.base_model,
+          onWarning: (m) => warnings.push(m),
+          onDetected: (baseModel) => (detected = baseModel),
+        },
       ),
     )
   }
@@ -776,6 +769,8 @@ export const importStepPart = async (deps: UserModelImportDeps, input: ImportPar
     }
     throw e
   }
+  // Civitai の分類が「その他」でも、中身から系統が分かれば直す
+  await adoptDetectedBaseModel(deps.db, row, detected, deps.now)
   if (warnings.length > 0) {
     console.warn(JSON.stringify({ event: "user_models.import_warning", id: row.id, warnings }))
   }

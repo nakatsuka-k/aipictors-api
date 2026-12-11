@@ -1,6 +1,17 @@
 // safetensors のヘッダーの検査
 import { USER_MODEL_PART_SIZE, UserModelError } from "./common"
 import type { UserModelKind } from "./common"
+import {
+  BASE_MODEL_FAMILIES,
+  checkpointTextEncoderPrefix,
+  detectBaseModel,
+  isUserModelBaseModel,
+  unsupportedKindMessage,
+  type UserModelBaseModel,
+} from "./base-models"
+
+// 系統の判定（MOSS・Z-Image・Anima など）は base-models.ts。ここは safetensors の形式の検査
+export { isMossCheckpointKeys, isZImageLoraHeader } from "./base-models"
 // safetensors のヘッダーは最初のパートに収まっていること（仕様上の上限は 100MB だが実物は数 MB 以下）
 const MAX_SAFETENSORS_HEADER_BYTES = 32 * 1024 * 1024
 
@@ -17,36 +28,17 @@ const isLoraKey = (key: string) => /lora|hada_|lokr_|\.oft_|^oft_/i.test(key)
 const isFullModelKey = (key: string) =>
   key.startsWith("model.diffusion_model.") || key.startsWith("first_stage_model.") || key.startsWith("conditioner.")
 
-// MOSS Image（OpenMOSS の DiT）の拡散モデル。ComfyUI 向けの書き出しは接頭辞なし、元の形式は model.diffusion_model. 付き
-const MOSS_MARKER_KEYS = ["video_embedder.weight", "final_linear_video.weight", "shared_block_modulation"]
-const stripDiffusionPrefix = (key: string) => key.replace(/^(model\.)?diffusion_model\./, "")
-
-// Z-Image（Tongyi の DiT）用の LoRA。kohya 形式は lora_unet_layers_0_attention_to_k、diffusers 形式は
-// diffusion_model.layers.0.attention.to_k。SD/SDXL の LoRA（input_blocks・down_blocks・transformer_blocks）とは名前が違う
-const Z_IMAGE_LORA_KEY = /(^|[._])layers[._]\d+[._](attention[._]to_(q|k|v|out)|feed_forward[._]w[123])/
-
-/** Z-Image 用の LoRA か（学習ツールが書くメタデータか、キーの名前で判定する） */
-export const isZImageLoraHeader = (keys: string[], metadata: Record<string, unknown> = {}) => {
-  const meta = [metadata["modelspec.architecture"], metadata.ss_base_model_version]
-    .filter((value): value is string => typeof value === "string")
-    .join(" ")
-  if (/z[\s_-]?image/i.test(meta)) return true
-  return keys.some((key) => Z_IMAGE_LORA_KEY.test(key)) && !keys.some((key) => /input_blocks|down_blocks|lora_te2?_/.test(key))
-}
-
-const SD_FAMILY_BASE_MODELS = new Set(["SD1.5", "SDXL", "PONY", "ILLUSTRIOUS", "NOOBAI"])
-
-/** キーの名前から MOSS Image の拡散モデルか判定する */
-export const isMossCheckpointKeys = (keys: string[]) => {
-  const stripped = new Set(keys.map(stripDiffusionPrefix))
-  return MOSS_MARKER_KEYS.every((marker) => [...stripped].some((key) => key === marker || key.startsWith(`${marker}.`)))
-}
-
 // 先頭 8 バイト（ヘッダー長, u64 LE）＋ヘッダー JSON を検証する。ヘッダーの data_offsets から求めたサイズが totalSize と一致すること。
 // strictKind=false のときは種類違いを KIND_MISMATCH にせず warnings に入れるだけ（Civitai から取り込む SDXL 以外の系統など、
 // キーの名前から種類を判定できないことがあるため）
 // baseModel: 登録時に選んだベースモデル。MOSS とそれ以外の取り違えは、作り直さないと生成で使えないので常に弾く
-export type SafetensorsCheckOptions = { strictKind?: boolean; baseModel?: string | null; onWarning?: (message: string) => void }
+// onDetected: 中身から系統が分かったとき（登録が「その他」でも呼ぶ。呼び出し側が「その他」を直す）
+export type SafetensorsCheckOptions = {
+  strictKind?: boolean
+  baseModel?: string | null
+  onWarning?: (message: string) => void
+  onDetected?: (baseModel: UserModelBaseModel) => void
+}
 
 export const validateSafetensorsHeader = (
   header: Uint8Array,
@@ -108,25 +100,29 @@ export const validateSafetensorsHeader = (
     if (strictKind) throw new UserModelError(400, "KIND_MISMATCH", mismatch)
     options.onWarning?.(mismatch)
   }
-  const isMoss = kind === "CHECKPOINT" && isMossCheckpointKeys(keys)
-  if (options.baseModel === "MOSS" && !isMoss) {
+  const declared = isUserModelBaseModel(options.baseModel) ? options.baseModel : null
+  const unsupported = unsupportedKindMessage(declared, kind)
+  if (unsupported) throw new UserModelError(400, "UNSUPPORTED_BASE_MODEL", unsupported)
+  const detected = detectBaseModel({ keys, metadata }, kind)
+  // 中身が別の系統のものを SD/SDXL などとして登録すると、生成で使えないまま「効く」と表示される。「その他」は通す
+  if (detected && declared && declared !== "OTHER" && declared !== detected) {
+    const label = BASE_MODEL_FAMILIES[detected].label
     throw new UserModelError(
       400,
       "BASE_MODEL_MISMATCH",
-      "MOSS Image のチェックポイント（拡散モデルのファイル）ではないようです。ベースモデルを選び直してください",
+      `${label} ${kind === "LORA" ? "用の LoRA" : "のチェックポイント"}のようです。ベースモデルに「${label}」を選んでください`,
     )
   }
-  if (isMoss && options.baseModel && options.baseModel !== "MOSS" && options.baseModel !== "OTHER") {
-    throw new UserModelError(400, "BASE_MODEL_MISMATCH", "MOSS Image のモデルのようです。ベースモデルに「MOSS Image」を選んでください")
+  if (declared && !detected && BASE_MODEL_FAMILIES[declared].strictDetect) {
+    throw new UserModelError(
+      400,
+      "BASE_MODEL_MISMATCH",
+      `${BASE_MODEL_FAMILIES[declared].label} のチェックポイント（拡散モデルのファイル）ではないようです。ベースモデルを選び直してください`,
+    )
   }
-  // Z-Image の LoRA を SD/SDXL 系として登録すると、生成で SDXL のモデルに付けられて効かないまま「効く」と表示される
-  const isZImage = kind === "LORA" && isZImageLoraHeader(keys, metadata)
-  if (isZImage && options.baseModel && SD_FAMILY_BASE_MODELS.has(options.baseModel)) {
-    throw new UserModelError(400, "BASE_MODEL_MISMATCH", "Z-Image 用の LoRA のようです。ベースモデルに「Z-Image」を選んでください")
-  }
-  if (options.baseModel === "ZIMAGE" && kind !== "LORA") {
-    throw new UserModelError(400, "UNSUPPORTED_BASE_MODEL", "Z-Image はまだ LoRA だけ登録できます")
-  }
+  if (detected) options.onDetected?.(detected)
+  const isMoss = detected === "MOSS"
+  const isZImage = detected === "ZIMAGE"
   if (kind === "CHECKPOINT" && !isMoss) {
     const missing = missingCheckpointParts(keys, options.baseModel)
     if (missing.length > 0) {
@@ -137,21 +133,12 @@ export const validateSafetensorsHeader = (
       )
     }
   }
-  return { tensorCount: keys.length, isMoss, isZImage }
-}
-
-// SD1.5 / SDXL 系のチェックポイントに必要な部品。拡散モデルだけが正しい形の系統（MOSS・Flux・その他）は見ない
-const TEXT_ENCODER_PREFIX: Record<string, string> = {
-  "SD1.5": "cond_stage_model.",
-  SDXL: "conditioner.",
-  PONY: "conditioner.",
-  ILLUSTRIOUS: "conditioner.",
-  NOOBAI: "conditioner.",
+  return { tensorCount: keys.length, isMoss, isZImage, detected }
 }
 
 /** SD1.5 / SDXL 系で足りない部品の名前（CLIP・VAE）。対象外の系統は空 */
 export const missingCheckpointParts = (keys: string[], baseModel: string | null | undefined) => {
-  const textEncoderPrefix = baseModel ? TEXT_ENCODER_PREFIX[baseModel] : undefined
+  const textEncoderPrefix = checkpointTextEncoderPrefix(baseModel)
   if (!textEncoderPrefix) return []
   const missing: string[] = []
   if (!keys.some((key) => key.startsWith(textEncoderPrefix))) missing.push("CLIP（文章を読み取る部品）")

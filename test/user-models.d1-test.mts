@@ -583,7 +583,8 @@ await t("系統・ライセンス・画像 URL の変換", async () => {
   assert.equal(imp.mapCivitaiBaseModel("Pony"), "PONY")
   assert.equal(imp.mapCivitaiBaseModel("Illustrious"), "ILLUSTRIOUS")
   assert.equal(imp.mapCivitaiBaseModel("NoobAI"), "NOOBAI")
-  for (const other of ["Anima", "Flux.1 D", "SD 3.5", "", undefined]) assert.equal(imp.mapCivitaiBaseModel(other), "OTHER")
+  assert.equal(imp.mapCivitaiBaseModel("Anima"), "ANIMA")
+  for (const other of ["Flux.1 D", "SD 3.5", "", undefined]) assert.equal(imp.mapCivitaiBaseModel(other), "OTHER")
   assert.deepEqual(imp.normalizeCivitaiLicense({ allowCommercialUse: "Rent" } as any).allowCommercialUse, ["Image", "RentCivit", "Rent"])
   assert.deepEqual(imp.normalizeCivitaiLicense({ allowCommercialUse: "None" } as any).allowCommercialUse, [])
   assert.equal(

@@ -19,6 +19,8 @@ import { bad, oneOf, optionalString, parseAuthorship, parseEditable, requireUser
 import { getRow, getUserModelLimit, requireRow } from "./queries"
 import { stricterRating, textRatingFloor } from "./rating-guard"
 import type { UserModelRating } from "./rating-guard"
+import { unsupportedKindMessage, type UserModelBaseModel } from "./base-models"
+import { adoptDetectedBaseModel } from "./reclassify"
 import { createSafetensorsValidator } from "./safetensors"
 import { toUserModel } from "./serialize"
 import type { UserModelRow, UserModelSourceLicense } from "./serialize"
@@ -219,12 +221,8 @@ export const createUserModelUpload = async (deps: UserModelDeps, input: Record<s
   if (!editable.name) throw bad("INVALID_INPUT", "name を入力してください")
   const authorship = parseAuthorship(input)
 
-  if (editable.baseModel === "MOSS" && kind !== "CHECKPOINT") {
-    throw bad("UNSUPPORTED_BASE_MODEL", "MOSS Image はチェックポイントだけ登録できます（LoRA にはまだ対応していません）")
-  }
-  if (editable.baseModel === "ZIMAGE" && kind !== "LORA") {
-    throw bad("UNSUPPORTED_BASE_MODEL", "Z-Image は LoRA だけ登録できます（チェックポイントにはまだ対応していません）")
-  }
+  const unsupportedKind = unsupportedKindMessage(editable.baseModel, kind)
+  if (unsupportedKind) throw bad("UNSUPPORTED_BASE_MODEL", unsupportedKind)
   const [settings, limit] = await Promise.all([
     getUserModelSettings(deps.db),
     getUserModelLimit(deps.db, userId, input.planType, deps.now),
@@ -338,6 +336,7 @@ export const uploadUserModelPart = async (
   }
   let stream: ReadableStream<Uint8Array> = input.body
   let validationError: UserModelError | null = null
+  let detected: UserModelBaseModel | null = null
   if (input.partNumber === 1) {
     stream = stream.pipeThrough(
       createSafetensorsValidator(
@@ -346,7 +345,7 @@ export const uploadUserModelPart = async (
         (e) => {
           validationError = e
         },
-        { baseModel: row.base_model },
+        { baseModel: row.base_model, onDetected: (baseModel) => (detected = baseModel) },
       ),
     )
     // R2 は長さの分かる stream しか受け付けない
@@ -356,6 +355,8 @@ export const uploadUserModelPart = async (
   }
   try {
     const part = await deps.bucket.resumeMultipartUpload(row.r2_key, row.upload_id!).uploadPart(input.partNumber, stream)
+    // 登録が「その他」でも、中身から系統が分かれば直す（Anima などを「その他」のまま残さない）
+    await adoptDetectedBaseModel(deps.db, row, detected, deps.now)
     return { partNumber: part.partNumber, etag: part.etag }
   } catch (e) {
     if (validationError) {
