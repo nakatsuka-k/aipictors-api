@@ -110,16 +110,20 @@ export var getCoinSummary = async (db, userId, options) => {
 
 export var getAdminCoinHistory = async (props) => {
   const userId = props.userId?.trim() ? props.userId.trim() : null;
-  const from = typeof props.from === "number" && Number.isFinite(props.from) ? Math.floor(props.from) : null;
+  let from = typeof props.from === "number" && Number.isFinite(props.from) ? Math.floor(props.from) : null;
   const to = typeof props.to === "number" && Number.isFinite(props.to) ? Math.floor(props.to) : null;
   const offset = Math.max(0, Math.floor(props.offset ?? 0));
   const limit = Math.min(200, Math.max(1, Math.floor(props.limit ?? 100)));
   if (userId !== null) {
     await expireAvailableCoins(props.db, userId, getNow());
+  } else if (from === null && to === null) {
+    // ユーザを絞らず期間も無いと台帳の全件を読むので、直近 1 日に絞る
+    from = getNow() - 86400;
   }
-  const items = await props.db.query(
-    `WITH ranked AS (
-       SELECT id,
+  // `($1 IS NULL OR user_id = $1)` だと user_id の索引が使われないので、ユーザを絞るときと絞らないときで文を分ける
+  const userClause = userId !== null ? "user_id = $1" : "1 = 1";
+  const params = [userId, from, to, limit, offset];
+  const columns = `id,
               user_id AS "userId",
               coin_type AS "coinType",
               delta,
@@ -127,7 +131,16 @@ export var getAdminCoinHistory = async (props) => {
               reason,
               source,
               created_at AS "createdAt",
-              expires_at AS "expiresAt",
+              expires_at AS "expiresAt"`;
+  const outerColumns = `id, "userId", "coinType", delta, kind, reason, source, "createdAt", "expiresAt",
+            "runningFreeBalance",
+            "runningPremiumBalance",
+            ("runningFreeBalance" + "runningPremiumBalance") AS "runningTotalBalance"`;
+  // ユーザを絞るとき: そのユーザの台帳（user_id, created_at の索引）で累計を窓関数で出す
+  // 絞らないとき: 期間で絞った 1 ページ分だけを取り、行ごとにそのユーザの累計を索引で足す（全ユーザの窓関数は全件を読む）
+  const items = userId !== null ? await props.db.query(
+    `WITH ranked AS (
+       SELECT ${columns},
               SUM(CASE WHEN coin_type = 'FREE' THEN delta ELSE 0 END)
                 OVER (
                   PARTITION BY user_id
@@ -141,32 +154,44 @@ export var getAdminCoinHistory = async (props) => {
                   ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
                 ) AS "runningPremiumBalance"
          FROM coin_ledger
-        WHERE ($1 IS NULL OR user_id = $1)
+        WHERE ${userClause}
      )
-     SELECT id,
-            "userId",
-            "coinType",
-            delta,
-            kind,
-            reason,
-            source,
-            "createdAt",
-            "expiresAt",
-            "runningFreeBalance",
-            "runningPremiumBalance",
-            ("runningFreeBalance" + "runningPremiumBalance") AS "runningTotalBalance"
+     SELECT ${outerColumns}
        FROM ranked
       WHERE ($2 IS NULL OR "createdAt" >= $2)
         AND ($3 IS NULL OR "createdAt" <= $3)
       ORDER BY "createdAt" DESC, id DESC
       LIMIT $4
      OFFSET $5`,
-    [userId, from, to, limit, offset]
+    params
+  ) : await props.db.query(
+    `WITH page AS (
+       SELECT ${columns}
+         FROM coin_ledger
+        WHERE ($2 IS NULL OR created_at >= $2)
+          AND ($3 IS NULL OR created_at <= $3)
+        ORDER BY created_at DESC, id DESC
+        LIMIT $4
+       OFFSET $5
+     ), ranked AS (
+       SELECT page.*,
+              (SELECT COALESCE(SUM(l.delta), 0) FROM coin_ledger l
+                WHERE l.user_id = page."userId" AND l.coin_type = 'FREE'
+                  AND (l.created_at < page."createdAt" OR (l.created_at = page."createdAt" AND l.id <= page.id))) AS "runningFreeBalance",
+              (SELECT COALESCE(SUM(l.delta), 0) FROM coin_ledger l
+                WHERE l.user_id = page."userId" AND l.coin_type = 'PREMIUM'
+                  AND (l.created_at < page."createdAt" OR (l.created_at = page."createdAt" AND l.id <= page.id))) AS "runningPremiumBalance"
+         FROM page
+     )
+     SELECT ${outerColumns}
+       FROM ranked
+      ORDER BY "createdAt" DESC, id DESC`,
+    params
   );
   const countRow = await props.db.queryOne(
     `SELECT COUNT(*) AS count
        FROM coin_ledger
-      WHERE ($1 IS NULL OR user_id = $1)
+      WHERE ${userClause}
         AND ($2 IS NULL OR created_at >= $2)
         AND ($3 IS NULL OR created_at <= $3)`,
     [userId, from, to]
@@ -180,7 +205,7 @@ export var getAdminCoinHistory = async (props) => {
             COALESCE(SUM(CASE WHEN coin_type = 'FREE' AND kind = 'EXPIRE' AND delta < 0 THEN -delta ELSE 0 END), 0) AS free_expired_total,
             COALESCE(SUM(CASE WHEN coin_type = 'PREMIUM' AND kind = 'EXPIRE' AND delta < 0 THEN -delta ELSE 0 END), 0) AS premium_expired_total
        FROM coin_ledger
-      WHERE ($1 IS NULL OR user_id = $1)
+      WHERE ${userClause}
         AND ($2 IS NULL OR created_at >= $2)
         AND ($3 IS NULL OR created_at <= $3)`,
     [userId, from, to]
