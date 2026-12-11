@@ -98,7 +98,7 @@ export const dispatchGrokVideos = async (deps: { db; genlog; env; now: number; f
       [toUtcText(now)],
     )
     if (!task) break
-    // 送れないままやり直しが続く依頼は 3 回で失敗にしてコインを返す（kreatorflow-video.ts と同じ）。1 回ごとに attempts が増える
+    // 送れないままやり直しが続く依頼は 3 回で失敗にしてコインを返す。1 回ごとに attempts が増える
     if (Number(task.attempts) > MAX_DISPATCH_ATTEMPTS) {
       log("attempts_exceeded", { nanoid: task.nanoid, attempts: Number(task.attempts) })
       await finishError(deps, task, grokFriendlyError("failed"), "dispatch_attempts_exceeded")

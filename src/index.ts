@@ -19,7 +19,6 @@ import { checkPendingUserModelRatings } from "./lib/user-model-rating-check"
 import { checkPendingLoraTrainingJobs } from "./lib/lora-training"
 import { taggerClassify } from "./routes/lora-training"
 import { processVideoQueue } from "./lib/video-generation"
-import { runKreatorflowVideoJobs } from "./lib/kreatorflow-video"
 import { runGrokVideoJobs } from "./lib/grok-video"
 import { pickupDepsFromEnv } from "./routes/user-model-pickups"
 import { runUserEventDigest } from "./lib/user-event-digest"
@@ -47,9 +46,8 @@ const scheduled = async (controller: ScheduledController, env: any, ctx: Executi
             console.log(JSON.stringify({ event: "video_grok.cron_failed", message: String(error?.message ?? error) }));
             return null;
           });
-          const legacy = round === 0 ? await runKreatorflowVideoJobs(deps).catch(() => null) : null;
           if ((grok && (grok.dispatched > 0 || Object.keys(grok.synced ?? {}).length > 0)) || (queue && queue.check?.checked > 0)) {
-            console.log(JSON.stringify({ event: "video.cron", round, grok, queue, legacy }));
+            console.log(JSON.stringify({ event: "video.cron", round, grok, queue }));
           }
         }
         return;

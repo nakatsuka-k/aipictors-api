@@ -1,14 +1,13 @@
 // @ts-nocheck -- 他の lib と同じく Db の戻り値は緩く扱う
 // 動画生成（設定は video-generation-config.ts、外部 API とのやり取りは grok-video.ts、内容の確認は video-safety.ts）。
 // 依頼は GENLOG の video_generation_tasks に engine = 'grok' で入り、grok-video.ts が外部 API に送る。
-// （12/4 の一時期は engine = 'kreatorflow'。残っている依頼は kreatorflow-video.ts が最後まで片付ける）
+// （12/4 の一時期は engine = 'kreatorflow'。その依頼は全て終わっていて、扱うコードは消した）
 // （以前の自前 GPU 版 engine = 'wan' は aipictors-cron の video-lane が作っていた。ワーカーの VIDEO_GENERATION_ENABLED は 0 のまま）
 // 払いはプレミアムコインだけ（日次のフリーコインは使わない）。プランごとの毎月の無料枠（標準・5 秒）があれば先に使う。
 // コイン（DB）と依頼（GENLOG）は別の D1。作成時に先にコインを引き、依頼が入らなければ返す。error / canceled の依頼は 1 回だけ返す。
 import { consumeCoins, grantCoins } from "./coins"
 import { resolveCoinPlanType } from "./daily-coins"
 import { dispatchGrokVideos } from "./grok-video"
-import { dispatchKreatorflowVideos } from "./kreatorflow-video"
 import {
   VIDEO_BLOCK_STRIKES,
   VIDEO_COINS_PER_SEC,
@@ -398,8 +397,7 @@ export const checkPendingVideoImages = async (deps: { db; genlog; now: number; c
 export const processVideoQueue = async (deps: { db; genlog; env; now: number; classify? }) => {
   const check = await checkPendingVideoImages(deps)
   const dispatch = await dispatchGrokVideos(deps)
-  const legacy = await dispatchKreatorflowVideos(deps)
-  return { check, dispatch, legacy }
+  return { check, dispatch }
 }
 
 export const listVideoGenerationTasks = async (

@@ -15,8 +15,6 @@ import { applyPrepaidPassFromSession } from "../lib/prepaid-pass"
 import { applyCheckoutSessionEvent } from "../lib/checkout-recovery"
 import { grantReferralPaidReward } from "../lib/referrals"
 import { markTrialConverted, markTrialEnded, startTrial } from "../lib/subscription-trial"
-import { handleKreatorflowWebhook } from "../lib/kreatorflow-video"
-import { getGenlogDb } from "../lib/db"
 // 先に webhook_events に行を入れて取る（INSERT OR IGNORE）。取れた配信だけ処理する。
 // 同じイベントが同時に・再送で届いても 2 回処理しない（SELECT してから処理して最後に INSERT する方式だとすり抜ける）
 export var claimWebhookEvent = async (db, eventId, type) => {
@@ -95,21 +93,6 @@ export var fetchStripeSubscription = async (secretKey, subscriptionId) => {
   return response.json();
 };
 export var webhookRoutes = new Hono2();
-// 動画生成の外部 API（KreatorFlow）の完了通知。中身は信用せず、URL の署名を確かめてから相手の API に状態を聞きに行く
-webhookRoutes.post("/kreatorflow/:nanoid", async (c) => {
-  try {
-    const result = await handleKreatorflowWebhook(
-      { db: await getDb(c.env), genlog: await getGenlogDb(c.env), env: c.env, now: getNow() },
-      c.req.param("nanoid"),
-      c.req.query("t") ?? "",
-    );
-    if (!result.ok) return json({ error: "Unauthorized" }, result.status ?? 401);
-    return json({ received: true, result: result.result ?? null });
-  } catch (error) {
-    console.error(JSON.stringify({ event: "video_kf.webhook_error", error: String(error?.stack ?? error) }));
-    return json({ error: "Internal error" }, 500);
-  }
-});
 webhookRoutes.post("/stripe/premium-coins", async (c) => {
   const db = await getDb(c.env);
   const webhookSecret = c.env.STRIPE_WEBHOOK_SECRET_PREMIUM_COINS ?? c.env.STRIPE_WEBHOOK_SECRET;

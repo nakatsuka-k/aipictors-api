@@ -15,7 +15,6 @@ import {
   processVideoQueue,
   refundAllErroredVideoTasks,
 } from "../lib/video-generation"
-import { runKreatorflowVideoJobs } from "../lib/kreatorflow-video"
 import { runGrokVideoJobs } from "../lib/grok-video"
 import { taggerClassify } from "./lora-training"
 
@@ -102,7 +101,7 @@ videoGenerationRoutes.post(
   handle(async (c) => {
     const d = await deps(c)
     const queue = await processVideoQueue(d)
-    return { queue, grok: await runGrokVideoJobs(d), legacy: await runKreatorflowVideoJobs(d) }
+    return { queue, grok: await runGrokVideoJobs(d) }
   }),
 )
 

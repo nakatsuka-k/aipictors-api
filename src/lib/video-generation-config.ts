@@ -1,6 +1,6 @@
 // 動画生成の設定。数字を変えるときはここだけ直す。
 // 機能のスイッチは wrangler の var VIDEO_GENERATION_ENABLED（"1" で受け付ける。既定は空 = 止まっている）。
-// 新しい依頼の作り手（"grok"。以前の "kreatorflow" の依頼は kreatorflow-video.ts が最後まで面倒を見る）
+// 新しい依頼の作り手（"grok"。以前の "kreatorflow" の依頼は全て終わっている）
 export const VIDEO_ENGINE = "grok"
 // 作るのは外部の動画 API（xAI、lib/grok-video.ts）。画面ではモデル名を出さない。音つき。
 // 原価（2026-12-04 実測、$1 = 155 円）: 標準 = 1.5-lite 720p 約 $0.032/秒（4.9 円）、高画質 = 1.5 の 1080p $0.252/秒（39 円）。
