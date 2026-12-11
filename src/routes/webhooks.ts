@@ -245,7 +245,6 @@ webhookRoutes.post("/stripe", async (c) => {
     payload,
     signatureHeader: signature,
     secret: c.env.STRIPE_WEBHOOK_SECRET
-    // whsec_UP3faIEtqFPiqxTlk7Lbx1iYS6X0BgiL
   });
   if (!verified) {
     return json({ error: "Invalid signature" }, 401);
