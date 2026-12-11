@@ -71,4 +71,9 @@ app.route("/email", emailPublicRoutes);
 app.route("/stripe", stripeRoutes);
 app.route("/webhooks", webhookRoutes);
 app.notFound(() => json({ error: "Not found" }, 404));
-app.onError((error) => json({ error: error.message }, 500));
+// 内部のエラーの文（SQL・ファイル名など）は返さない。詳細はログにだけ出し、問い合わせ用の requestId を返す
+app.onError((error, c) => {
+  const requestId = c.req.header("cf-ray") ?? crypto.randomUUID();
+  console.error(JSON.stringify({ event: "api.unhandled_error", requestId, method: c.req.method, path: c.req.path, message: String(error?.message ?? error), stack: String(error?.stack ?? "").slice(0, 1000) }));
+  return json({ error: "Internal Server Error", requestId }, 500);
+});

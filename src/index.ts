@@ -160,8 +160,11 @@ const scheduled = async (controller: ScheduledController, env: any, ctx: Executi
           fetch: (input, init) => fetch(input, init),
           limit: 5,
           now: Math.floor(Date.now() / 1000),
+        }).catch((error) => {
+          console.log(JSON.stringify({ event: "user_models.recommend.failed", message: String(error?.message ?? error) }));
+          return null;
         });
-        if (result.checked > 0) {
+        if (result && result.checked > 0) {
           console.log(JSON.stringify({ event: "user_models.recommend.done", ...result }));
         }
         return;
@@ -194,8 +197,11 @@ const scheduled = async (controller: ScheduledController, env: any, ctx: Executi
           return null;
         });
         if (payouts) console.log(JSON.stringify({ event: "creator_payouts.job_done", ...payouts }));
-        const result = await sendCancelReminders(env, db, getStripeCustomerEmail);
-        console.log(JSON.stringify({ event: "retention.cancel_reminders.done", ...result }));
+        const result = await sendCancelReminders(env, db, getStripeCustomerEmail).catch((error) => {
+          console.log(JSON.stringify({ event: "retention.cancel_reminders.failed", message: String(error?.message ?? error) }));
+          return null;
+        });
+        if (result) console.log(JSON.stringify({ event: "retention.cancel_reminders.done", ...result }));
         if (env.DISCORD_BOT_TOKEN) {
           const expiryResult = await sendCoinExpiryDms(env, db).catch((error) => {
             console.log(JSON.stringify({ event: "discord.expiry_dm.batch_failed", message: String(error?.message ?? error) }));
