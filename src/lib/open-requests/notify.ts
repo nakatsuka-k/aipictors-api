@@ -16,19 +16,23 @@ const jstDate = (sec) => {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`
 }
 
-const userNames = async (core, ids) => {
+export const userNames = async (core, ids) => {
   const names = new Map()
   const unique = [...new Set(ids.filter(Boolean).map(String))]
   if (!core || unique.length === 0) return names
   try {
-    const rows =
-      (
-        await core
-          .prepare(`SELECT userId AS id, userName AS name FROM user_profiles WHERE userId IN (${unique.map(() => "?").join(", ")})`)
-          .bind(...unique.map(Number))
-          .all()
-      ).results ?? []
-    for (const r of rows) names.set(String(r.id), r.name || "ユーザー")
+    // D1 は 1 文の引数が 100 個まで。100 個ずつに分けて読む
+    for (let i = 0; i < unique.length; i += 100) {
+      const chunk = unique.slice(i, i + 100)
+      const rows =
+        (
+          await core
+            .prepare(`SELECT userId AS id, userName AS name FROM user_profiles WHERE userId IN (${chunk.map(() => "?").join(", ")})`)
+            .bind(...chunk.map(Number))
+            .all()
+        ).results ?? []
+      for (const r of rows) names.set(String(r.id), r.name || "ユーザー")
+    }
   } catch {}
   return names
 }

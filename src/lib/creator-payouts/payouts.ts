@@ -155,7 +155,8 @@ export const closeMonthlyPayouts = async ({ db, core, env, now = getNow(), perio
       continue
     }
     const ids = selected.map((r) => r.id)
-    const idList = ids.join(",")
+    // 行の id は引数の JSON 配列で渡す（数百行を SQL の文字列に並べると長さの上限に当たる）
+    const idsJson = JSON.stringify(ids)
     const guarded = "EXISTS (SELECT 1 FROM d1_guard)"
     // 振込の行を入れられた（＝この期間の振込がまだ無い）ときだけ、報酬の行をこの振込に付ける。
     // 金額は付けられた行から計算し直す（読んだあとで取り消された行があっても合う）
@@ -170,8 +171,8 @@ export const closeMonthlyPayouts = async ({ db, core, env, now = getNow(), perio
       { text: `INSERT INTO d1_guard(ok) SELECT 1 WHERE changes() = 1` },
       {
         text: `UPDATE creator_earnings SET status = 'IN_PAYOUT', payout_id = $1, updated_at = $2
-                WHERE id IN (${idList}) AND status = 'HELD' AND ${guarded}`,
-        params: [payoutId, now],
+                WHERE id IN (SELECT value FROM json_each($3)) AND status = 'HELD' AND ${guarded}`,
+        params: [payoutId, now, idsJson],
       },
       {
         text: `UPDATE creator_payouts
