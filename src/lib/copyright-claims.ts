@@ -276,7 +276,7 @@ const receiptMail = (caseNo: string, ja: boolean, role: string) =>
 
 【本人確認について】
 権利者ご本人の申請で、対象がみんなのモデル（Civitai から取り込まれたもの）の場合は、次のどちらかをお願いします。
-・Civitai のご自身のモデルページの説明欄、またはプロフィールに、受付番号「${caseNo}」を書いてください（確認後は消して構いません）。
+・Civitai のご自身のモデルページの説明欄に、受付番号「${caseNo}」を書いてください（確認後は消して構いません。プロフィールの文章は自動で読み取れないことがあり、その場合は運営の確認になります）。
 ・申請フォームに入力した「権利者であることが分かる URL」のページに書いてください。
 確認できた時点で、自動で対象のモデルを公開停止にします（削除ではなく、復元できる停止です）。受付番号の確認は、申請から3日間くり返し行います。
 ${role === "agent" ? "代理人の方の申請は、運営が内容を確認します。\n" : ""}自動で確認できない場合は、運営が内容を確認します。確認のため、このメールアドレスにご連絡することがあります。
@@ -291,7 +291,7 @@ Case number: ${caseNo}
 
 [Verifying that you are the rights holder]
 If you are the rights holder and the target is a community model imported from Civitai, please do one of the following:
-- Write the case number "${caseNo}" in the description of one of your own models on Civitai, or in your Civitai profile (you can remove it afterwards).
+- Write the case number "${caseNo}" in the description of one of your own models on Civitai (you can remove it afterwards; profile text may not be readable automatically, in which case our staff review it).
 - Or write it on the page you gave in the "URL showing you are the rights holder" field.
 When we confirm it, we automatically make the model unavailable (a reversible suspension, not a deletion). We keep checking for the case number for 3 days after you submit.
 ${role === "agent" ? "Notices from agents are reviewed by our staff.\n" : ""}If we cannot confirm automatically, our staff will review your notice. We may contact you at this email address.
