@@ -326,7 +326,7 @@ marketRoutes.post("/manual-payouts/request", async (c) => {
   const r = await requestManualPayout({ db, env: c.env, now: getNow(), userId: input.userId, input })
   if (!r.ok) return fail(r.code)
   c.executionCtx?.waitUntil?.(
-    postStaffNotice(c.env, `🏦 マーケット（R18）の振込申請: ユーザー ${input.userId}・振込額 ${r.netYen.toLocaleString()} 円（報酬 ${r.grossYen.toLocaleString()} 円）。管理画面 https://www.aipictors.com/admin/market で確認`),
+    postStaffNotice(c.env, `🏦 マーケット（R18）の振込申請: ユーザー ${input.userId}・振込額 ${r.netYen.toLocaleString()} 円（報酬 ${r.grossYen.toLocaleString()} 円）。管理画面 https://www.aipictors.com/market/admin で確認`),
   )
   return json({ error: null, data: r })
 })
