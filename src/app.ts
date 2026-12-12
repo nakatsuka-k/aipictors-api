@@ -20,6 +20,7 @@ import { pointsRoutes } from "./routes/points"
 import { pictorRunRoutes } from "./routes/pictor-run"
 import { referralRoutes } from "./routes/referrals"
 import { dailyPostBonusRoutes } from "./routes/daily-post-bonus"
+import { limitedEventRoutes } from "./routes/limited-events"
 import { stripeRoutes } from "./routes/stripe"
 import { studioRoutes } from "./routes/studio-compose"
 import { subscriptionRoutes } from "./routes/subscriptions"
@@ -52,6 +53,7 @@ app.route("/internal/d1", d1ProxyRoutes);
 app.route("/internal/points", pointsRoutes);
 app.route("/internal/referrals", referralRoutes);
 app.route("/internal/daily-post-bonus", dailyPostBonusRoutes);
+app.route("/internal/limited-events", limitedEventRoutes);
 app.route("/internal/pictor-run", pictorRunRoutes);
 app.route("/internal/subscriptions", subscriptionRoutes);
 app.route("/internal/user-models", userModelsRoutes);

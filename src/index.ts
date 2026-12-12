@@ -10,6 +10,7 @@ import { sendNewSubscriberNudges } from "./lib/new-subscriber-nudge"
 import { getDb, getGenlogDb, getNow } from "./lib/db"
 import { grantReferralActionRewards } from "./lib/referrals"
 import { runDailyPostBonusJob } from "./lib/daily-post-bonus"
+import { runCampaignJob } from "./lib/limited-events"
 import { collectAnalyticsDay, collectAnalyticsUsersMonth, jstDayBefore } from "./lib/analytics"
 import { rollupYesterdayEvents } from "./lib/event-log"
 import { runDiscordSyncBatch, sendCoinExpiryDms } from "./lib/discord"
@@ -131,6 +132,12 @@ const scheduled = async (controller: ScheduledController, env: any, ctx: Executi
           return null;
         });
         if (postBonus && (postBonus.granted > 0 || postBonus.skipped > 0)) console.log(JSON.stringify({ event: "daily_post_bonus.job_done", ...postBonus }));
+        // 期間限定の企画の参加賞: 企画のタグを付けて 1 時間たった公開の作品に、1 人 1 回フリーコイン（期間外は何も読まない）
+        const campaign = await runCampaignJob({ db, core: env.SYSTEM_CORE ?? null }).catch((error) => {
+          console.log(JSON.stringify({ event: "campaign.job_failed", message: String(error?.message ?? error) }));
+          return null;
+        });
+        if (campaign && (campaign.granted > 0 || campaign.skipped > 0)) console.log(JSON.stringify({ event: "campaign.job_done", ...campaign }));
         // LoRA の学習の依頼の画像の確認（image-tagger。確認待ちがなければ 1 文読むだけ）
         const loraCheck = await checkPendingLoraTrainingJobs({ db, now: getNow(), classify: taggerClassify(env), activity: env.SYSTEM_ACTIVITY ?? null }).catch((error) => {
           console.log(JSON.stringify({ event: "lora_training.check_failed", message: String(error?.message ?? error) }));
