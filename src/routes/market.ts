@@ -155,6 +155,27 @@ marketRoutes.get("/products/:id", async (c) => {
   })
 })
 
+/** サイトマップ用: 販売中の商品と出品者（id と更新日時だけ） */
+marketRoutes.get("/sitemap", async (c) => {
+  const db = await getDb(c.env)
+  const products = await db.query(
+    `SELECT id, user_id, updated_at, published_at FROM market_products WHERE status = 'ACTIVE' ORDER BY id DESC LIMIT 20000`,
+    [],
+  )
+  const sellers = new Map()
+  for (const row of products) {
+    const updated = Number(row.updated_at ?? row.published_at ?? 0)
+    sellers.set(String(row.user_id), Math.max(sellers.get(String(row.user_id)) ?? 0, updated))
+  }
+  return json({
+    error: null,
+    data: {
+      products: products.map((row) => ({ id: String(row.id), updatedAt: Number(row.updated_at ?? row.published_at ?? 0) })),
+      sellers: [...sellers.entries()].map(([userId, updatedAt]) => ({ userId, updatedAt })),
+    },
+  })
+})
+
 marketRoutes.get("/tags", async (c) => {
   const db = await getDb(c.env)
   return json({ error: null, data: { tags: await listPopularTags({ db, rating: ratingParam(c.req.query("rating")), limit: Number(c.req.query("limit") ?? 30) }) } })
