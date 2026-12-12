@@ -23,6 +23,7 @@ import { dailyPostBonusRoutes } from "./routes/daily-post-bonus"
 import { stripeRoutes } from "./routes/stripe"
 import { studioRoutes } from "./routes/studio-compose"
 import { subscriptionRoutes } from "./routes/subscriptions"
+import { copyrightRoutes } from "./routes/copyright"
 import { supportRoutes } from "./routes/support"
 import { translationRoutes } from "./routes/translations"
 import { userModelsRoutes } from "./routes/user-models"
@@ -63,6 +64,7 @@ app.route("/admin", adminRoutes);
 app.route("/internal/campaigns", campaignRoutes);
 app.route("/internal/analytics", analyticsRoutes);
 app.route("/internal/support", supportRoutes);
+app.route("/internal/copyright", copyrightRoutes);
 app.route("/internal/translations", translationRoutes);
 app.route("/internal/studio", studioRoutes);
 app.route("/internal/discord", discordRoutes);

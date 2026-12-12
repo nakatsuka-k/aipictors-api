@@ -15,6 +15,8 @@ import { rollupYesterdayEvents } from "./lib/event-log"
 import { runDiscordSyncBatch, sendCoinExpiryDms } from "./lib/discord"
 import { getStripeCustomerEmail } from "./routes/subscriptions"
 import { runWeeklyPickup } from "./lib/user-model-pickups"
+import { processPendingCopyrightClaims } from "./lib/copyright-claims";
+import { copyrightDeps } from "./routes/copyright";
 import { checkPendingUserModelRatings } from "./lib/user-model-rating-check"
 import { checkPendingLoraTrainingJobs } from "./lib/lora-training"
 import { taggerClassify } from "./routes/lora-training"
@@ -141,6 +143,12 @@ const scheduled = async (controller: ScheduledController, env: any, ctx: Executi
           return null;
         });
         if (pickup && pickup.action !== "kept" && pickup.action !== "waiting") console.log(JSON.stringify({ event: "user_models.pickup.done", ...pickup }));
+        // 著作権の申請の自動確認（Civitai の作者のページの受付番号。見る申請がなければ 1 文読むだけ）
+        const copyright = await copyrightDeps(env).then((deps) => processPendingCopyrightClaims(deps, 5)).catch((error) => {
+          console.log(JSON.stringify({ event: "copyright.job_failed", message: String(error?.message ?? error) }));
+          return null;
+        });
+        if (copyright && copyright.checked > 0) console.log(JSON.stringify({ event: "copyright.job_done", ...copyright }));
         // みんなのモデルの年齢区分の自動の判定（Civitai の区分・サムネイルと作例の画像。見るモデルがなければ 1 文読むだけ）
         const ratingCheck = await checkPendingUserModelRatings({
           db,
