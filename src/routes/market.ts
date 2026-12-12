@@ -26,6 +26,7 @@ import {
   getSeller,
   hasPurchased,
   listPopularTags,
+  countMarket,
   listProducts,
   listProductsForAdmin,
   listPurchases,
@@ -93,18 +94,22 @@ marketRoutes.get("/home", async (c) => {
   const rating = ratingParam(c.req.query("rating"))
   const db = await getDb(c.env)
   const now = getNow()
-  const [recommended, latest, sellers, tags] = await Promise.all([
+  const [recommended, popular, latest, sellers, tags, stats] = await Promise.all([
     listProducts({ db, now, sort: "recommended", rating, limit: 8 }),
+    listProducts({ db, now, sort: "popular", rating, limit: 8 }),
     listProducts({ db, now, sort: "new", rating, limit: 8 }),
     listRecommendedSellers({ db, rating, limit: 6 }),
     listPopularTags({ db, rating, limit: 12 }),
+    countMarket({ db, rating }),
   ])
   const tagSections = await Promise.all(
     tags.slice(0, 3).map(async (t) => ({ tag: t.tag, products: await listProducts({ db, now, sort: "popular", rating, tag: t.tag, limit: 4 }) })),
   )
-  const all = [...recommended, ...latest, ...tagSections.flatMap((s) => s.products)]
+  // 人気は売れたものだけ（まだ売れていなければ出さない）
+  const popularSold = popular.filter((p) => p.salesCount > 0)
+  const all = [...recommended, ...popularSold, ...latest, ...tagSections.flatMap((s) => s.products)]
   const users = await loadRequestUsers(c.env.SYSTEM_CORE, [...all.map((p) => p.userId), ...sellers.map((s) => s.userId)])
-  return json({ error: null, data: { recommended, latest, sellers, tags, tagSections, users } })
+  return json({ error: null, data: { recommended, popular: popularSold, latest, sellers, tags, tagSections, stats, users } })
 })
 
 marketRoutes.get("/products", async (c) => {
@@ -119,6 +124,8 @@ marketRoutes.get("/products", async (c) => {
     tag: q.tag || null,
     userId: q.userId || null,
     q: q.q || null,
+    minPrice: q.minPrice || null,
+    maxPrice: q.maxPrice || null,
     includeOwn: q.includeOwn === "1" && q.userId && q.viewerUserId === q.userId,
     limit: Number(q.limit ?? 30),
     offset: Number(q.offset ?? 0),

@@ -56,10 +56,11 @@ const SORTS = {
   // 売れている・新しいものを上に（1 日たつごとに少しずつ下がる）
   recommended: "(p.sales_count + 1.0) / ((CAST($now AS INTEGER) - COALESCE(p.published_at, p.created_at)) / 86400.0 + 2.0) DESC, p.id DESC",
   cheap: "p.price_coins ASC, p.id DESC",
+  expensive: "p.price_coins DESC, p.id DESC",
 }
 
 /** 販売中の商品の一覧 */
-export const listProducts = async ({ db, now, sort = "new", rating = "all", category = null, tag = null, userId = null, q = null, limit = 30, offset = 0, includeOwn = false }) => {
+export const listProducts = async ({ db, now, sort = "new", rating = "all", category = null, tag = null, userId = null, q = null, minPrice = null, maxPrice = null, limit = 30, offset = 0, includeOwn = false }) => {
   const where = [ratingFilter(rating)]
   const params = []
   const add = (sql, value) => {
@@ -75,7 +76,16 @@ export const listProducts = async ({ db, now, sort = "new", rating = "all", cate
   }
   if (category && MARKET_CATEGORIES.includes(category)) add("p.category = ?", category)
   if (tag) add("p.id IN (SELECT product_id FROM market_product_tags WHERE tag = ?)", normalizeTag(tag))
-  if (q) add("(p.title LIKE ? ESCAPE '\\')", `%${String(q).slice(0, 50).replace(/[\\%_]/g, (m) => `\\${m}`)}%`)
+  if (q) {
+    // タイトルかタグに含まれる
+    const like = `%${String(q).slice(0, 50).replace(/[\\%_]/g, (m) => `\\${m}`)}%`
+    params.push(like)
+    where.push(`(p.title LIKE $${params.length} ESCAPE '\\' OR p.id IN (SELECT product_id FROM market_product_tags WHERE tag LIKE $${params.length} ESCAPE '\\'))`)
+  }
+  const min = Math.floor(Number(minPrice))
+  const max = Math.floor(Number(maxPrice))
+  if (minPrice !== null && minPrice !== "" && Number.isFinite(min) && min > 0) add("p.price_coins >= ?", min)
+  if (maxPrice !== null && maxPrice !== "" && Number.isFinite(max) && max > 0) add("p.price_coins <= ?", max)
   params.push(now)
   const order = (SORTS[sort] ?? SORTS.new).replace("$now", `$${params.length}`)
   params.push(clampInt(limit, 1, 60, 30), clampInt(offset, 0, 10000, 0))
@@ -310,4 +320,13 @@ export const listProductsForAdmin = async ({ db, status = "reported", limit = 50
     clampInt(offset, 0, 100000, 0),
   ])
   return rows.map((r) => ({ ...toProduct(r), reportCount: Number(r.report_count) }))
+}
+
+/** マーケット全体の数（販売中の商品・出品者） */
+export const countMarket = async ({ db, rating = "all" }) => {
+  const row = await db.queryOne(
+    `SELECT COUNT(*) AS products, COUNT(DISTINCT p.user_id) AS sellers FROM market_products p WHERE p.status = 'ACTIVE' AND ${ratingFilter(rating)}`,
+    [],
+  )
+  return { productCount: Number(row?.products ?? 0), sellerCount: Number(row?.sellers ?? 0) }
 }
