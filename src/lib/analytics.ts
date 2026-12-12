@@ -49,7 +49,7 @@ var collectSubscriptions = async (db, range) => {
       count(*) FILTER (WHERE created_at >= $1 AND created_at < $2 AND type = 'PREMIUM') AS new_premium,
       count(*) FILTER (WHERE status = 'canceled' AND current_period_end >= $1 AND current_period_end < $2) AS ended
     FROM subscriptions
-    WHERE type IN ('LITE', 'STANDARD', 'PREMIUM')`,
+    WHERE type IN ('LITE', 'STANDARD', 'PREMIUM') AND stripe_subscription_id NOT LIKE 'staff:%'`,
     [range.start, range.end, Math.floor(Date.now() / 1000)]
   );
   const active = {};
@@ -386,11 +386,12 @@ export var listAnalyticsDays = async (db, days) => {
   return rows.map((row) => ({ day: row.day, updatedAt: toNumber(row.updated_at), ...(typeof row.metrics === "string" ? JSON.parse(row.metrics) : row.metrics) }));
 };
 
-/** 今の契約数（その場で数える。日別の表の最新日より新しい） */
+/** 今の契約数（その場で数える。日別の表の最新日より新しい）。運営が付けたプラン（stripe_subscription_id が staff:）は数えない */
 export var getCurrentSubscriptionCounts = async (db, nowSeconds) => {
   const rows = await db.query(
     `SELECT type, count(DISTINCT user_id) AS count FROM subscriptions
     WHERE is_disabled = FALSE AND current_period_end > $1 AND type IN ('LITE', 'STANDARD', 'PREMIUM')
+      AND stripe_subscription_id NOT LIKE 'staff:%'
     GROUP BY type`,
     [nowSeconds]
   );
