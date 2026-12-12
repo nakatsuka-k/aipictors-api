@@ -7,6 +7,7 @@ import { applyPointDelta } from "../lib/points"
 import { grantRenewalBonus } from "../lib/loyalty"
 import { createPremiumCoinPurchase, refundPremiumCoinPurchase } from "../lib/premium-coins"
 import { applyAccountUpdated, reverseEarningsForSenderRefund } from "../lib/creator-payouts"
+import { reverseManualEarningsForSenderRefund } from "../lib/market/manual-payouts";
 import { getNumber, getString } from "../lib/record-fields"
 import { verifyStripeSignature } from "../lib/stripe"
 import { disableSubscriptionByStripeId, upsertSubscription } from "../lib/subscriptions"
@@ -188,6 +189,18 @@ webhookRoutes.post("/stripe/premium-coins", async (c) => {
       });
       if (reversed.reversedCoins + reversed.clawbackCoins > 0) {
         console.log(JSON.stringify({ event: "creator_payouts.sender_refund", stripeEvent: event.id, ...reversed }));
+      }
+      // マーケットの R18 の売上（手動振込の報酬）も、残りの枚数まで取り消す
+      const manual = await reverseManualEarningsForSenderRefund({
+        db,
+        senderUserId: String(purchase.user_id),
+        since: Number(purchase.purchased_at),
+        maxCoins: Math.max(0, Number(purchase.coins) - reversed.reversedCoins - reversed.clawbackCoins),
+        reason: event.type === "charge.refunded" ? "coin_refund" : "coin_dispute",
+        now: Math.floor(Date.now() / 1000)
+      });
+      if (manual.reversedCoins > 0) {
+        console.log(JSON.stringify({ event: "market.manual_sender_refund", stripeEvent: event.id, ...manual }));
       }
     }
   }

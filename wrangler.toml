@@ -97,6 +97,11 @@ bucket_name = "generative-files"
 binding = "USER_MODELS"
 bucket_name = "aipictors-user-models"
 
+# マーケットの商品のファイル（購入者だけが受け取れる。公開しない。lib/market/files.ts）
+[[r2_buckets]]
+binding = "MARKET_FILES"
+bucket_name = "aipictors-market"
+
 # 操作の記録の生のイベント（1 日 1 ファイル events/YYYY/MM/DD.ndjson.gz、lib/event-log.ts）。期限なしで残す
 # 読み取り（Analytics Engine の SQL API）は secret CF_EVENTS_TOKEN（無ければ CF_ANALYTICS_TOKEN）
 [[r2_buckets]]

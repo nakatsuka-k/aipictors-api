@@ -9,6 +9,7 @@ import { campaignRoutes, emailPublicRoutes } from "./routes/campaigns"
 import { coinsRoutes, publicCoinsRoutes } from "./routes/coins"
 import { creatorPayoutRoutes } from "./routes/creator-payouts"
 import { coinRequestRoutes } from "./routes/coin-requests"
+import { marketRoutes } from "./routes/market"
 import { commentReactionRoutes } from "./routes/comment-reactions"
 import { openRequestRoutes } from "./routes/open-requests"
 import { d1ProxyRoutes } from "./routes/d1-proxy"
@@ -40,6 +41,7 @@ app.get("/healthz", (c) => {
 app.route("/internal/coins", coinsRoutes);
 app.route("/internal/creator-payouts", creatorPayoutRoutes);
 app.route("/internal/requests", coinRequestRoutes);
+app.route("/internal/market", marketRoutes);
 app.route("/internal/open-requests", openRequestRoutes);
 app.route("/internal/comment-reactions", commentReactionRoutes);
 app.route("/internal/work-original-judgments", workOriginalJudgmentRoutes);
