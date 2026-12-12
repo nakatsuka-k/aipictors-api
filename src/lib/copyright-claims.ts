@@ -460,7 +460,7 @@ export const suspendModelsForClaim = async (deps: CopyrightDeps, caseNo: string,
     await notifyUploader(
       deps.activity,
       m.user_id,
-      `登録したモデル「${truncate(m.name, 40)}」を、権利者からの著作権の申請（受付番号 ${caseNo}）により公開停止にしました。誤りだと考える場合は、${SITE}/copyright/counter から異議申し立てができます。/models/u/${m.id}`,
+      `登録したモデル「${truncate(m.name, 40)}」を、権利者からの著作権の申請（受付番号 ${caseNo}）により公開停止にしました。誤りだと考える場合は、${SITE}/copyright/counter?case=${caseNo} から異議申し立てができます。/models/u/${m.id}`,
       now,
     )
   }
